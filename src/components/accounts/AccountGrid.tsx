@@ -38,8 +38,8 @@ function AccountGrid({ accounts, selectedIds, refreshingIds, onToggleSelect, cur
     return (
         <div className={
             layout === 'horizontal'
-                ? "grid grid-cols-1 min-[1500px]:grid-cols-2 gap-2.5 pb-2"
-                : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 min-[1750px]:grid-cols-6 gap-2.5 pb-2"
+                ? "grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-2.5 pb-2"
+                : "grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-2.5 pb-2"
         }>
             {accounts.map((account) => (
                 <AccountCard

@@ -438,7 +438,7 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
     const actionsBlock = (
         <div className={cn(
             isHorizontal
-                ? "grid grid-cols-2 gap-1 w-[124px] shrink-0"
+                ? "flex items-center gap-1 shrink-0"
                 : "grid grid-cols-4 gap-1 w-full pt-2 border-t border-gray-100 dark:border-base-200"
         )}>
             {/* 1. 切换 */}
@@ -512,10 +512,8 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
             whileHover={{ y: isHorizontal ? -1 : -2 }}
             transition={{ duration: 0.15 }}
             className={cn(
-                "rounded-xl border transition-all hover:shadow-md",
-                isHorizontal
-                    ? "flex flex-col md:flex-row md:items-center gap-2.5 px-3 py-2"
-                    : "flex flex-col p-2.5",
+                "flex flex-col rounded-xl border transition-all hover:shadow-md",
+                isHorizontal ? "gap-2 px-3 py-2" : "p-2.5",
                 isPedaling
                     ? "bg-amber-50/40 dark:bg-amber-950/20 border-amber-300 dark:border-amber-500/50 ring-2 ring-amber-400/60 shadow-xs"
                     : (isCurrent
@@ -526,33 +524,31 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
         >
             {isHorizontal ? (
                 <>
-                    {/* 左侧：勾选 + 邮箱 + 核心标签 */}
-                    <div className="flex items-start gap-2 md:w-[225px] lg:w-[245px] shrink-0 min-w-0">
-                        <input
-                            type="checkbox"
-                            className="mt-0.5 checkbox checkbox-xs rounded border-2 border-gray-400 dark:border-gray-500 checked:border-blue-600 checked:bg-blue-600 [--chkbg:theme(colors.blue.600)] [--chkfg:white]"
-                            checked={selected}
-                            onChange={() => onSelect()}
-                            onClick={(e) => e.stopPropagation()}
-                        />
-                        <div className="flex-1 min-w-0 flex flex-col gap-1">
-                            {emailRow}
-                            <div className="flex items-center justify-between gap-1.5 min-w-0">
-                                <div className="flex-1 min-w-0">{badgesContent}</div>
-                                <span className="text-[10px] text-gray-400 dark:text-gray-500 font-mono shrink-0 whitespace-nowrap" title={new Date(account.last_used * 1000).toLocaleString()}>
-                                    {lastUsedText}
-                                </span>
+                    {/* 顶部栏：左侧账号信息 + 右侧单行操作按钮 */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                        <div className="flex items-start gap-2 flex-1 min-w-[200px]">
+                            <input
+                                type="checkbox"
+                                className="mt-0.5 checkbox checkbox-xs rounded border-2 border-gray-400 dark:border-gray-500 checked:border-blue-600 checked:bg-blue-600 [--chkbg:theme(colors.blue.600)] [--chkfg:white]"
+                                checked={selected}
+                                onChange={() => onSelect()}
+                                onClick={(e) => e.stopPropagation()}
+                            />
+                            <div className="flex-1 min-w-0 flex flex-col gap-1">
+                                <div className="flex items-center gap-2 min-w-0">
+                                    <div className="flex-1 min-w-0">{emailRow}</div>
+                                    <span className="text-[10px] text-gray-400 dark:text-gray-500 font-mono shrink-0 whitespace-nowrap" title={new Date(account.last_used * 1000).toLocaleString()}>
+                                        {lastUsedText}
+                                    </span>
+                                </div>
+                                {badgesContent}
                             </div>
                         </div>
-                    </div>
-
-                    {/* 中部：横向并排模型配额条 */}
-                    {quotaSection}
-
-                    {/* 右侧：紧凑 2x2 操作按钮组 */}
-                    <div className="flex items-center justify-end shrink-0">
                         {actionsBlock}
                     </div>
+
+                    {/* 底部：全宽横向并排模型配额条 */}
+                    {quotaSection}
                 </>
             ) : (
                 <>

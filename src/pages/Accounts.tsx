@@ -97,13 +97,13 @@ function Accounts() {
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
-    const saved = localStorage.getItem('accounts_view_mode');
-    return (saved === 'list' || saved === 'grid' || saved === 'horizontal') ? saved : 'horizontal';
+    const saved = localStorage.getItem('accounts_view_mode_v2');
+    return (saved === 'list' || saved === 'grid' || saved === 'horizontal') ? saved : 'grid';
   });
 
   // Save view mode preference
   useEffect(() => {
-    localStorage.setItem('accounts_view_mode', viewMode);
+    localStorage.setItem('accounts_view_mode_v2', viewMode);
   }, [viewMode]);
 
   const location = useLocation();
@@ -254,9 +254,11 @@ function Accounts() {
       );
       return Math.max(12, autoFitCount);
     } else if (viewMode === "horizontal") {
-      const cardHeight = 76;
+      const cardHeight = 112;
       const gap = 10;
-      const cols = containerSize.width >= 1500 ? 2 : 1;
+      let cols = 1;
+      if (containerSize.width >= 1536) cols = 3;
+      else if (containerSize.width >= 1024) cols = 2;
       const rows = Math.max(
         1,
         Math.floor((containerSize.height + gap) / (cardHeight + gap)),
@@ -267,11 +269,11 @@ function Accounts() {
       const gap = 10;
 
       let cols = 1;
-      if (containerSize.width >= 1750) cols = 6;
-      else if (containerSize.width >= 1536) cols = 5;
-      else if (containerSize.width >= 1200) cols = 4;
-      else if (containerSize.width >= 900) cols = 3;
-      else if (containerSize.width >= 600) cols = 2;
+      if (containerSize.width >= 1536) cols = 6;
+      else if (containerSize.width >= 1280) cols = 5;
+      else if (containerSize.width >= 1024) cols = 4;
+      else if (containerSize.width >= 768) cols = 3;
+      else if (containerSize.width >= 640) cols = 2;
 
       const rows = Math.max(
         1,
@@ -885,7 +887,7 @@ function Accounts() {
         <div className="flex gap-1 bg-gray-100 dark:bg-base-200 p-1 rounded-lg shrink-0">
           <button
             className={cn(
-              "p-1.5 rounded-md transition-all",
+              "px-2 py-1 rounded-md transition-all flex items-center gap-1 text-[11px] font-medium whitespace-nowrap",
               viewMode === "list"
                 ? "bg-white dark:bg-base-100 text-blue-600 dark:text-blue-400 shadow-sm"
                 : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content",
@@ -893,31 +895,34 @@ function Accounts() {
             onClick={() => setViewMode("list")}
             title={t("accounts.views.list", "列表视图")}
           >
-            <List className="w-4 h-4" />
+            <List className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{t("accounts.views.list_short", "列表")}</span>
           </button>
           <button
             className={cn(
-              "p-1.5 rounded-md transition-all",
+              "px-2 py-1 rounded-md transition-all flex items-center gap-1 text-[11px] font-medium whitespace-nowrap",
               viewMode === "horizontal"
                 ? "bg-white dark:bg-base-100 text-blue-600 dark:text-blue-400 shadow-sm"
                 : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content",
             )}
             onClick={() => setViewMode("horizontal")}
-            title={t("accounts.views.horizontal", "水平卡片视图")}
+            title={t("accounts.views.horizontal", "横向长卡视图 (2-3列并排)")}
           >
-            <StretchHorizontal className="w-4 h-4" />
+            <StretchHorizontal className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{t("accounts.views.horizontal_short", "横卡")}</span>
           </button>
           <button
             className={cn(
-              "p-1.5 rounded-md transition-all",
+              "px-2 py-1 rounded-md transition-all flex items-center gap-1 text-[11px] font-medium whitespace-nowrap",
               viewMode === "grid"
                 ? "bg-white dark:bg-base-100 text-blue-600 dark:text-blue-400 shadow-sm"
                 : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content",
             )}
             onClick={() => setViewMode("grid")}
-            title={t("accounts.views.grid", "网格卡片视图")}
+            title={t("accounts.views.grid", "多列卡片视图 (4-6列平铺)")}
           >
-            <LayoutGrid className="w-4 h-4" />
+            <LayoutGrid className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{t("accounts.views.grid_short", "卡片")}</span>
           </button>
         </div>
 
