@@ -10,6 +10,7 @@ interface AccountGridProps {
     currentAccountId: string | null;
     activeClients?: ActiveClientsStatus;
     switchingAccountId: string | null;
+    layout?: 'vertical' | 'horizontal';
     onSwitch: (accountId: string, targetIde?: string) => void;
     onRefresh: (accountId: string) => void;
     onViewDevice: (accountId: string) => void;
@@ -23,7 +24,7 @@ interface AccountGridProps {
 }
 
 
-function AccountGrid({ accounts, selectedIds, refreshingIds, onToggleSelect, currentAccountId, activeClients, switchingAccountId, onSwitch, onRefresh, onViewDetails, onExport, onDelete, onToggleProxy, onViewDevice, onWarmup, onUpdateLabel, onViewError }: AccountGridProps) {
+function AccountGrid({ accounts, selectedIds, refreshingIds, onToggleSelect, currentAccountId, activeClients, switchingAccountId, layout = 'vertical', onSwitch, onRefresh, onViewDetails, onExport, onDelete, onToggleProxy, onViewDevice, onWarmup, onUpdateLabel, onViewError }: AccountGridProps) {
     const { t } = useTranslation();
     if (accounts.length === 0) {
         return (
@@ -35,7 +36,11 @@ function AccountGrid({ accounts, selectedIds, refreshingIds, onToggleSelect, cur
     }
 
     return (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+        <div className={
+            layout === 'horizontal'
+                ? "grid grid-cols-1 min-[1500px]:grid-cols-2 gap-2.5 pb-2"
+                : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 min-[1750px]:grid-cols-6 gap-2.5 pb-2"
+        }>
             {accounts.map((account) => (
                 <AccountCard
                     key={account.id}
@@ -46,6 +51,7 @@ function AccountGrid({ accounts, selectedIds, refreshingIds, onToggleSelect, cur
                     isCurrent={account.id === currentAccountId}
                     activeClients={activeClients}
                     isSwitching={account.id === switchingAccountId}
+                    layout={layout}
                     onSwitch={(targetIde?: string) => onSwitch(account.id, targetIde)}
                     onRefresh={() => onRefresh(account.id)}
                     onViewDevice={() => onViewDevice(account.id)}

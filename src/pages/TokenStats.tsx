@@ -781,15 +781,14 @@ const TokenStats: React.FC = () => {
     };
 
     return (
-        <div className={`h-full w-full text-gray-800 dark:text-base-content [scrollbar-gutter:stable] ${dashboardMode === 'cockpit' ? 'overflow-hidden flex flex-col' : 'overflow-y-auto'
-            }`}>
+        <div className="h-full w-full overflow-y-auto text-gray-800 dark:text-base-content [scrollbar-gutter:stable]">
             <motion.div
                 initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
                 style={{ willChange: 'opacity, transform' }}
-                className={`w-full max-w-7xl mx-auto p-4 sm:p-5 ${dashboardMode === 'cockpit'
-                        ? 'h-full flex flex-col gap-3 overflow-hidden'
+                className={`w-full max-w-[1920px] mx-auto p-4 sm:p-5 ${dashboardMode === 'cockpit'
+                        ? 'min-h-full flex flex-col gap-3'
                         : 'space-y-4'
                     }`}
             >
@@ -980,7 +979,7 @@ const TokenStats: React.FC = () => {
 
                 {/* ==================== 0. 赛博大盘模式 (Cyber Cockpit View) ==================== */}
                 {dashboardMode === 'cockpit' && (
-                    <div className="flex-1 min-h-0 overflow-hidden">
+                    <div className="flex-1 flex flex-col min-h-0">
                         <CyberCockpitView
                             summary={summary}
                             hourlyData={hourlyTrendData}

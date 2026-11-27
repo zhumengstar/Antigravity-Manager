@@ -84,7 +84,7 @@ function Navbar() {
     return (
         <nav
             style={{ position: 'sticky', top: 0, zIndex: 50 }}
-            className="pt-9 transition-all duration-200 bg-[#FAFBFC] dark:bg-base-300"
+            className={`${isTauri() ? 'pt-9' : 'pt-2'} transition-all duration-200 bg-[#FAFBFC] dark:bg-base-300`}
         >
             {/* 窗口拖拽区域 - Tauri 专用 */}
             {isTauri() && (
@@ -95,7 +95,7 @@ function Navbar() {
                 />
             )}
 
-            <div className="max-w-7xl mx-auto px-8 relative" style={{ zIndex: 10 }}>
+            <div className="max-w-[1920px] mx-auto px-8 relative" style={{ zIndex: 10 }}>
                 {/* Flexbox 布局 - 子组件自己处理响应式 */}
                 <div className="flex items-center h-16 gap-4">
                     {/* Logo - 使用父容器宽度做响应式 */}

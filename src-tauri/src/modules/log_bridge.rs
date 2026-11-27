@@ -53,11 +53,12 @@ pub fn init_log_bridge(app_handle: tauri::AppHandle) {
 pub fn enable_log_bridge() {
     LOG_BRIDGE_ENABLED.store(true, Ordering::SeqCst);
 
-    // Emit all buffered logs to frontend
+    // Emit all buffered logs to frontend (clone and drop read lock before emitting
+    // to prevent parking_lot RwLock read->write self-deadlock if emit triggers tracing logs)
     if let Some(handle) = APP_HANDLE.get() {
-        let buffer = get_log_buffer().read();
-        for entry in buffer.iter() {
-            let _ = handle.emit("log-event", entry.clone());
+        let entries: Vec<LogEntry> = get_log_buffer().read().iter().cloned().collect();
+        for entry in entries {
+            let _ = handle.emit("log-event", entry);
         }
     }
 

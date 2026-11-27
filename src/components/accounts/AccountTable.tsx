@@ -647,7 +647,7 @@ function AccountRowContent({
             </td>
 
             {/* 模型配额列 */}
-            <td className="px-3 py-2 align-middle">
+            <td className="px-2 py-1.5 align-middle">
                 {isDisabled || account.banned || account.quota?.is_forbidden || isValidationBlocked ? (
                     <div className={cn(
                         "flex items-center justify-center gap-3 py-1.5 px-4 rounded-xl border group/error",
@@ -677,33 +677,27 @@ function AccountRowContent({
                         </button>
                     </div>
                 ) : (
-                    <div className="flex flex-col gap-1.5 py-0.5">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                            {groupSummaries.filter(s => s.key !== 'argon').map((summary) => (
-                                <GroupQuotaCard
-                                    key={summary.key}
-                                    summary={summary}
-                                    isProtected={Boolean(config?.quota_protection?.enabled && isGroupProtected(account.protected_models, summary.key))}
-                                    liveLimit={summary.key === 'gemini' ? getLiveLimitForModel(account, 'gemini-pro') : getLiveLimitForModel(account, 'claude')}
-                                    compact
-                                />
-                            ))}
-                        </div>
-                        {(() => {
-                            const argon = groupSummaries.find(s => s.key === 'argon');
-                            if (!argon) return null;
-                            return (
-                                <div className="w-full pt-0.5">
-                                    <GroupQuotaCard
-                                        summary={argon}
-                                        isProtected={Boolean(config?.quota_protection?.enabled && isGroupProtected(account.protected_models, 'argon'))}
-                                        liveLimit={getLiveLimitForModel(account, 'gemini-4-carbon') || getLiveLimitForModel(account, 'gemini-4-neon') || getLiveLimitForModel(account, 'gemini-4-argon')}
-                                        compact
-                                        fullWidth
-                                    />
-                                </div>
-                            );
-                        })()}
+                    <div className={cn(
+                        "grid gap-1.5 py-0.5",
+                        groupSummaries.length >= 3
+                            ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"
+                            : "grid-cols-1 sm:grid-cols-2"
+                    )}>
+                        {groupSummaries.map((summary) => (
+                            <GroupQuotaCard
+                                key={summary.key}
+                                summary={summary}
+                                isProtected={Boolean(config?.quota_protection?.enabled && isGroupProtected(account.protected_models, summary.key))}
+                                liveLimit={
+                                    summary.key === 'gemini'
+                                        ? getLiveLimitForModel(account, 'gemini-pro')
+                                        : summary.key === 'claude'
+                                            ? getLiveLimitForModel(account, 'claude')
+                                            : (getLiveLimitForModel(account, 'gemini-4-carbon') || getLiveLimitForModel(account, 'gemini-4-neon') || getLiveLimitForModel(account, 'gemini-4-argon'))
+                                }
+                                compact
+                            />
+                        ))}
                     </div>
                 )}
             </td>

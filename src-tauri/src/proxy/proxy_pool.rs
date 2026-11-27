@@ -857,8 +857,11 @@ impl ProxyPoolManager {
         config: &ProxyPoolConfig,
     ) -> Result<Option<PoolProxyConfig>, String> {
         let strict = effective_proxy_pool_strict_mode(config);
-        if let Some(proxy_id) = self.account_bindings.get(account_id) {
-            let bound_id = proxy_id.value().clone();
+        if let Some(bound_id) = self
+            .account_bindings
+            .get(account_id)
+            .map(|proxy_id| proxy_id.value().clone())
+        {
             if let Some(entry) = config.proxies.iter().find(|p| p.id == bound_id) {
                 if entry.enabled {
                     // 1. 若代理健康，直接使用专属绑定代理

@@ -111,21 +111,25 @@ a {
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
+  scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+}
+
+.dark * {
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
 
 *[data-scrolling="true"] {
-  scrollbar-color: rgba(148, 163, 184, 0.45) transparent;
+  scrollbar-color: rgba(148, 163, 184, 0.55) transparent;
 }
 
 .dark *[data-scrolling="true"] {
-  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+  scrollbar-color: rgba(255, 255, 255, 0.32) transparent;
 }
 
-/* 全局统一接管 WebKit 滚动条（4px 极细胶囊） */
+/* 全局统一接管 WebKit 滚动条（6px 胶囊，常态保持可见便于鼠标直接上下拖动） */
 *::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 6px;
+  height: 6px;
   background-color: transparent;
 }
 
@@ -137,20 +141,24 @@ a {
   background: transparent !important;
 }
 
-/* 常态（不滚动、未触碰）：完全透明，默认不显示 */
+/* 常态保持轻量半透明，便于用户直接发现并上下拖拽 */
 *::-webkit-scrollbar-thumb {
-  background-color: transparent;
+  background-color: rgba(148, 163, 184, 0.35);
   border-radius: 9999px;
-  transition: background-color 0.3s ease;
+  transition: background-color 0.2s ease;
 }
 
-/* 仅在滚动时显示滑块 (通过全局 capture scroll 事件注入 data-scrolling) */
+.dark *::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.2);
+}
+
+/* 滚动时略微增强可见度 */
 *[data-scrolling="true"]::-webkit-scrollbar-thumb {
-  background-color: rgba(148, 163, 184, 0.45);
+  background-color: rgba(148, 163, 184, 0.55);
 }
 
 .dark *[data-scrolling="true"]::-webkit-scrollbar-thumb {
-  background-color: rgba(255, 255, 255, 0.22);
+  background-color: rgba(255, 255, 255, 0.32);
 }
 
 /* 鼠标直接悬停在滑块或拖拽滑块时高亮 */

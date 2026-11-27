@@ -363,13 +363,13 @@ export const CyberCockpitView: React.FC<CyberCockpitViewProps> = ({
     }, [userTokensRank, summary]);
 
     return (
-        <div className="h-full w-full flex flex-col gap-3 font-sans select-none overflow-hidden text-gray-800 dark:text-gray-100">
-            {/* ================= 7 : 3 主体分栏 (绝对零滚动容器) ================= */}
-            <div className="flex-1 min-h-0 grid grid-cols-10 gap-3">
+        <div className="flex-1 min-h-full w-full flex flex-col gap-3 pb-4 font-sans select-none text-gray-800 dark:text-gray-100">
+            {/* ================= 7 : 3 主体分栏 (支持自适应宽高与垂直滚动) ================= */}
+            <div className="flex-1 grid grid-cols-1 lg:grid-cols-10 gap-3">
                 {/* ---------------- 左侧 70%：宏观全景 + 时序与缓存效能 ---------------- */}
-                <div className="col-span-7 flex flex-col gap-3 min-h-0">
+                <div className="lg:col-span-7 flex flex-col gap-3 min-h-0">
                     {/* Card 1: 【超级核心大盘】用量调度全景 */}
-                    <div className="flex-[54] min-h-[220px] bg-white/95 dark:bg-[#0c121e] border border-gray-200/90 dark:border-[#1e2a3f] rounded-2xl p-4 shadow-sm dark:shadow-xl relative overflow-hidden flex flex-col justify-between transition-colors">
+                    <div className="flex-[54] min-h-[260px] bg-white/95 dark:bg-[#0c121e] border border-gray-200/90 dark:border-[#1e2a3f] rounded-2xl p-4 shadow-sm dark:shadow-xl relative overflow-hidden flex flex-col justify-between transition-colors">
                         {/* 顶栏小标题与操作 */}
                         <div className="shrink-0 flex items-center justify-between pb-2 mb-1 border-b border-gray-100 dark:border-white/[0.06]">
                             <span className="text-xs font-mono font-bold tracking-wider text-gray-700 dark:text-gray-200 uppercase">
@@ -574,7 +574,7 @@ export const CyberCockpitView: React.FC<CyberCockpitViewProps> = ({
                     </div>
 
                     {/* Card 2: 【下半部分双翼卡片】 */}
-                    <div className="flex-[46] min-h-[170px] grid grid-cols-2 gap-3">
+                    <div className="flex-[46] min-h-[240px] grid grid-cols-1 md:grid-cols-2 gap-3">
                         {/* 2.1 左翼：24h 时段律动波形 */}
                         <div className="bg-white/95 dark:bg-[#0c121e] border border-gray-200/90 dark:border-[#1e2a3f] rounded-2xl p-3.5 flex flex-col justify-between shadow-sm dark:shadow-lg relative overflow-hidden transition-colors">
                             <div className="shrink-0 flex items-center justify-between pb-1.5 border-b border-gray-100 dark:border-white/[0.06]">
@@ -745,7 +745,7 @@ export const CyberCockpitView: React.FC<CyberCockpitViewProps> = ({
                 </div>
 
                 {/* ---------------- 右侧 30%：多视图自由切换（账号排查 / 模型排行 / 用户排行） ---------------- */}
-                <div className="col-span-3 flex flex-col gap-2.5 min-h-0 bg-white/95 dark:bg-[#0c121e] border border-gray-200/90 dark:border-[#1e2a3f] rounded-2xl p-4 shadow-sm dark:shadow-lg transition-colors">
+                <div className="lg:col-span-3 flex flex-col gap-2.5 min-h-[360px] lg:min-h-0 bg-white/95 dark:bg-[#0c121e] border border-gray-200/90 dark:border-[#1e2a3f] rounded-2xl p-4 shadow-sm dark:shadow-lg transition-colors">
                     {/* Top: 多视图 Tab 切换器 (强制三等分单行、不折行) */}
                     <div className="shrink-0 flex items-center justify-between pb-1.5 border-b border-gray-100 dark:border-white/[0.06]">
                         <div className="grid grid-cols-3 gap-1 bg-gray-100 dark:bg-[#121929] border border-gray-200 dark:border-[#1f2b42] rounded-lg p-0.5 w-full">

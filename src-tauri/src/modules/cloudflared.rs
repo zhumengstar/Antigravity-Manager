@@ -445,10 +445,12 @@ impl CloudflaredManager {
             let _ = tx.send(());
         }
 
-        let mut proc_lock = self.process.write().await;
-        if let Some(mut child) = proc_lock.take() {
-            let _ = child.kill().await;
-            info!("[cloudflared] Tunnel stopped");
+        {
+            let mut proc_lock = self.process.write().await;
+            if let Some(mut child) = proc_lock.take() {
+                let _ = child.kill().await;
+                info!("[cloudflared] Tunnel stopped");
+            }
         }
 
         self.update_status(|s| {

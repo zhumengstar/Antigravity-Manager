@@ -6398,10 +6398,15 @@ impl TokenManager {
         let base_name = crate::proxy::common::model_mapping::strip_tier_suffix(&target_lower);
         let any_loaded = self.tokens.iter().any(|t| !t.available_models.is_empty());
 
-        // 遍历所有账号,检查是否有可用的
-        for entry in self.tokens.iter() {
-            let token = entry.value();
+        // 先快照所有账号，避免在持有 DashMap 分片读锁期间跨 `.await` 引发死锁
+        let tokens_snapshot: Vec<_> = self
+            .tokens
+            .iter()
+            .map(|entry| entry.value().clone())
+            .collect();
 
+        // 遍历所有账号,检查是否有可用的
+        for token in &tokens_snapshot {
             // 0. 模型级 403 冻结：若目标模型已被冻结，该账号不可用于此模型
             if token.is_model_forbidden(target_model) {
                 tracing::debug!(

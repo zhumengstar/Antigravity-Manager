@@ -6,6 +6,7 @@ import {
   List,
   Search,
   Sparkles,
+  StretchHorizontal,
   ToggleLeft,
   ToggleRight,
   Trash2,
@@ -35,7 +36,7 @@ import { motion } from "framer-motion";
 import { useLocation } from "react-router-dom";
 
 type FilterType = "all" | "pro" | "ultra" | "enterprise" | "free" | "abnormal";
-type ViewMode = "list" | "grid";
+type ViewMode = "list" | "grid" | "horizontal";
 
 
 function Accounts() {
@@ -97,7 +98,7 @@ function Accounts() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const saved = localStorage.getItem('accounts_view_mode');
-    return (saved === 'list' || saved === 'grid') ? saved : 'list';
+    return (saved === 'list' || saved === 'grid' || saved === 'horizontal') ? saved : 'horizontal';
   });
 
   // Save view mode preference
@@ -243,33 +244,40 @@ function Accounts() {
     }
 
     // 回退到原有的动态计算逻辑
-    if (!containerSize.height) return viewMode === "grid" ? 6 : 8;
+    if (!containerSize.height) return viewMode === "list" ? 15 : 12;
 
     if (viewMode === "list") {
-      const headerHeight = 36; // 缩深后的表头高度
-      const rowHeight = 72; // 包含多行模型信息后的实际行高
-      // 计算能容纳多少行, 默认最低 10 行
+      const headerHeight = 36;
+      const rowHeight = 66;
       const autoFitCount = Math.floor(
         (containerSize.height - headerHeight) / rowHeight,
       );
-      return Math.max(10, autoFitCount);
+      return Math.max(12, autoFitCount);
+    } else if (viewMode === "horizontal") {
+      const cardHeight = 76;
+      const gap = 10;
+      const cols = containerSize.width >= 1500 ? 2 : 1;
+      const rows = Math.max(
+        1,
+        Math.floor((containerSize.height + gap) / (cardHeight + gap)),
+      );
+      return Math.max(12, cols * rows);
     } else {
-      const cardHeight = 180; // AccountCard 实际高度 (含间距)
-      const gap = 16; // gap-4
+      const cardHeight = 195;
+      const gap = 10;
 
-      // 匹配 Tailwind 断点逻辑
       let cols = 1;
-      if (containerSize.width >= 1200)
-        cols = 4; // xl (约为 1280 左右)
-      else if (containerSize.width >= 900)
-        cols = 3; // lg (约为 1024 左右)
-      else if (containerSize.width >= 600) cols = 2; // md (约为 768 左右)
+      if (containerSize.width >= 1750) cols = 6;
+      else if (containerSize.width >= 1536) cols = 5;
+      else if (containerSize.width >= 1200) cols = 4;
+      else if (containerSize.width >= 900) cols = 3;
+      else if (containerSize.width >= 600) cols = 2;
 
       const rows = Math.max(
         1,
         Math.floor((containerSize.height + gap) / (cardHeight + gap)),
       );
-      return cols * rows;
+      return Math.max(12, cols * rows);
     }
   }, [localPageSize, config?.accounts_page_size, containerSize, viewMode]);
 
@@ -817,7 +825,7 @@ function Accounts() {
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.2, ease: "easeOut" }}
-      className="h-full flex flex-col p-5 gap-4 max-w-7xl mx-auto w-full"
+      className="h-full flex flex-col p-5 gap-4 max-w-[1920px] mx-auto w-full"
     >
       {/* 测试按钮 - 在最顶部 */}
       <input
@@ -883,9 +891,21 @@ function Accounts() {
                 : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content",
             )}
             onClick={() => setViewMode("list")}
-            title={t("accounts.views.list")}
+            title={t("accounts.views.list", "列表视图")}
           >
             <List className="w-4 h-4" />
+          </button>
+          <button
+            className={cn(
+              "p-1.5 rounded-md transition-all",
+              viewMode === "horizontal"
+                ? "bg-white dark:bg-base-100 text-blue-600 dark:text-blue-400 shadow-sm"
+                : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content",
+            )}
+            onClick={() => setViewMode("horizontal")}
+            title={t("accounts.views.horizontal", "水平卡片视图")}
+          >
+            <StretchHorizontal className="w-4 h-4" />
           </button>
           <button
             className={cn(
@@ -895,7 +915,7 @@ function Accounts() {
                 : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content",
             )}
             onClick={() => setViewMode("grid")}
-            title={t("accounts.views.grid")}
+            title={t("accounts.views.grid", "网格卡片视图")}
           >
             <LayoutGrid className="w-4 h-4" />
           </button>
@@ -1197,6 +1217,7 @@ function Accounts() {
               currentAccountId={currentAccount?.id || null}
               activeClients={activeClients}
               switchingAccountId={switchingAccountId}
+              layout={viewMode === "horizontal" ? "horizontal" : "vertical"}
               onSwitch={handleSwitch}
               onRefresh={handleRefresh}
               onViewDevice={handleViewDevice}
@@ -1230,7 +1251,7 @@ function Accounts() {
               setLocalPageSize(newSize);
               setCurrentPage(1); // 重置到第一页
             }}
-            pageSizeOptions={[10, 20, 50, 100]}
+            pageSizeOptions={[10, 20, 50, 100, 200]}
           />
         </div>
       )}

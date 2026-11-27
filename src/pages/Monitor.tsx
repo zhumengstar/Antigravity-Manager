@@ -8,7 +8,7 @@ const Monitor: React.FC = () => {
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.2, ease: "easeOut" }}
-            className="h-full flex flex-col p-5 gap-4 max-w-7xl mx-auto w-full"
+            className="h-full flex flex-col p-5 gap-4 max-w-[1920px] mx-auto w-full"
         >
             <ProxyMonitor className="flex-1" />
         </motion.div>

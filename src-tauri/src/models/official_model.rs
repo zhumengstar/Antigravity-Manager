@@ -464,7 +464,10 @@ impl OfficialModelCatalog {
         }
     }
 
-    fn build_cache_snapshot(state: &LiveCatalogState) -> LiveCatalogCacheFile {
+    fn build_cache_snapshot(
+        state: &LiveCatalogState,
+        resolved_background_model: Option<String>,
+    ) -> LiveCatalogCacheFile {
         let accounts = state
             .accounts
             .iter()
@@ -481,7 +484,7 @@ impl OfficialModelCatalog {
             models: state.live_models.clone(),
             account_tiered_models: state.account_tiered_models.clone(),
             deprecated_model_ids: state.deprecated_model_ids.clone(),
-            resolved_background_model: Self::resolved_background_model(),
+            resolved_background_model,
         }
     }
 
@@ -861,7 +864,7 @@ impl OfficialModelCatalog {
                 &state.deprecated_model_ids,
                 catalog_ref,
             );
-            if let Ok(mut bg_lock) = RESOLVED_BACKGROUND_MODEL.write() {
+            let resolved_bg = if let Ok(mut bg_lock) = RESOLVED_BACKGROUND_MODEL.write() {
                 if let Some(next_bg) = derived.into_iter().next() {
                     if bg_lock.as_deref() != Some(next_bg.as_str()) {
                         tracing::info!(
@@ -877,9 +880,12 @@ impl OfficialModelCatalog {
                         lkg
                     );
                 }
-            }
+                bg_lock.clone()
+            } else {
+                None
+            };
             drop(catalog_guard);
-            Some(Self::build_cache_snapshot(state))
+            Some(Self::build_cache_snapshot(state, resolved_bg))
         } else {
             None
         };
@@ -914,7 +920,25 @@ impl OfficialModelCatalog {
                         *live_lock = None;
                         updated_snapshot = Some(None);
                     } else {
-                        updated_snapshot = Some(Some(Self::build_cache_snapshot(state)));
+                        let catalog_guard = DYNAMIC_CATALOG.read().ok();
+                        let catalog_ref = catalog_guard.as_deref().unwrap_or(&state.live_models);
+                        let derived = Self::derive_background_candidates(
+                            &state.account_tiered_models,
+                            &state.deprecated_model_ids,
+                            catalog_ref,
+                        );
+                        let resolved_bg = if let Ok(mut bg_lock) = RESOLVED_BACKGROUND_MODEL.write()
+                        {
+                            if let Some(next_bg) = derived.into_iter().next() {
+                                *bg_lock = Some(next_bg);
+                            }
+                            bg_lock.clone()
+                        } else {
+                            None
+                        };
+                        drop(catalog_guard);
+                        updated_snapshot =
+                            Some(Some(Self::build_cache_snapshot(state, resolved_bg)));
                     }
                 }
             }
@@ -1455,5 +1479,49 @@ mod tests {
                 "gemini-4-alpha-low".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn sync_and_remove_live_catalog_do_not_deadlock() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let mut models = HashMap::new();
+            let mut info = OfficialModelCatalog::default_model();
+            info.recommended = Some(true);
+            models.insert("gemini-4-hydrogen-tiered-high".to_string(), info);
+
+            let supported: std::collections::HashSet<String> =
+                ["gemini-4-hydrogen-tiered-high".to_string()]
+                    .into_iter()
+                    .collect();
+            let tiered = HashMap::from([(
+                "flashLite".to_string(),
+                vec!["gemini-4-hydrogen-tiered-high".to_string()],
+            )]);
+
+            // Previously deadlocked on live_recommended_store().write() -> build_cache_snapshot()
+            // -> resolved_background_model() -> background_model_candidates() -> live_recommended_store().read()
+            OfficialModelCatalog::sync_live_catalog(
+                Some("deadlock-test-a@example.com"),
+                models.clone(),
+                &supported,
+                Some(&tiered),
+                None,
+            );
+            OfficialModelCatalog::sync_live_catalog(
+                Some("deadlock-test-b@example.com"),
+                models,
+                &supported,
+                Some(&tiered),
+                None,
+            );
+            OfficialModelCatalog::remove_live_account("deadlock-test-a@example.com");
+            OfficialModelCatalog::remove_live_account("deadlock-test-b@example.com");
+            let _ = tx.send(());
+        });
+
+        rx.recv_timeout(std::time::Duration::from_secs(5))
+            .expect("sync_live_catalog / remove_live_account deadlocked");
+        handle.join().expect("test thread panicked");
     }
 }
