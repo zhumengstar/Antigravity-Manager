@@ -2,8 +2,12 @@
 
 import {
   Download,
+  Filter,
+  KeyRound,
   LayoutGrid,
   List,
+  RefreshCw,
+  RotateCcw,
   Search,
   Sparkles,
   StretchHorizontal,
@@ -12,22 +16,44 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AccountDetailsDialog from "../components/accounts/AccountDetailsDialog";
 import AccountGrid from "../components/accounts/AccountGrid";
 import AccountTable from "../components/accounts/AccountTable";
 import AddAccountDialog from "../components/accounts/AddAccountDialog";
+import { AiStudioAccountsPanel } from "../components/accounts/AiStudioAccountsPanel";
 import RefreshMenuControl from "../components/accounts/RefreshMenuControl";
 import DeviceFingerprintDialog from "../components/accounts/DeviceFingerprintDialog";
 import ModalDialog from "../components/common/ModalDialog";
 import Pagination from "../components/common/Pagination";
 import AccountErrorDialog from "../components/accounts/AccountErrorDialog";
 import { showToast } from "../components/common/ToastContainer";
-import { exportAccounts } from "../services/accountService";
+import {
+  AccountRefreshJobStatus,
+  exportAccounts,
+  getAccountRefreshJobStatus,
+  startAccountRefreshJob,
+} from "../services/accountService";
+import { listAiStudioAccounts } from "../services/aistudioService";
 import { useAccountStore } from "../stores/useAccountStore";
 import { useConfigStore } from "../stores/useConfigStore";
 import { Account, getAccountTier, ImportAccountEntry } from "../types/account";
 import { isAccountAbnormal } from "../utils/accountStatus";
+import {
+  AccountSortType,
+  AccountSubFilterState,
+  applyAccountSubFiltersAndSort,
+  buildQuotaSnapshotMap,
+  CapabilityFilterType,
+  countActiveSubFilters,
+  DEFAULT_ACCOUNT_SUB_FILTERS,
+  matchesAccountSearch,
+  matchesProxyFilter,
+  matchesTierFilter,
+  ProxyFilterType,
+  QuotaFilterType,
+  TierFilterType,
+} from "../utils/accountFilters";
 import { cn } from "../utils/cn";
 import { isTauri } from "../utils/env";
 import { request as invoke } from "../utils/request";
@@ -35,12 +61,36 @@ import { useTranslation } from "react-i18next";
 import { motion } from "framer-motion";
 import { useLocation } from "react-router-dom";
 
-type FilterType = "all" | "pro" | "ultra" | "enterprise" | "free" | "abnormal";
+type FilterType = TierFilterType;
 type ViewMode = "list" | "grid" | "horizontal";
-
+type ProviderTab = "antigravity" | "aistudio";
 
 function Accounts() {
   const { t } = useTranslation();
+  const [providerTab, setProviderTab] = useState<ProviderTab>(() => {
+    if (typeof window !== "undefined") {
+      const paramTab = new URLSearchParams(window.location.search).get("tab");
+      if (paramTab === "aistudio" || paramTab === "antigravity") {
+        return paramTab;
+      }
+      const saved = localStorage.getItem("accounts_provider_tab");
+      if (saved === "aistudio" || saved === "antigravity") {
+        return saved;
+      }
+    }
+    return "antigravity";
+  });
+  const [aiStudioCount, setAiStudioCount] = useState<number>(0);
+
+  useEffect(() => {
+    localStorage.setItem("accounts_provider_tab", providerTab);
+  }, [providerTab]);
+
+  useEffect(() => {
+    listAiStudioAccounts()
+      .then((list) => setAiStudioCount(list.length))
+      .catch(() => {});
+  }, []);
   const {
     accounts,
     currentAccount,
@@ -68,6 +118,14 @@ function Accounts() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<FilterType>('all');
+  const [subFilters, setSubFilters] = useState<AccountSubFilterState>(DEFAULT_ACCOUNT_SUB_FILTERS);
+  const [isFilterBarOpen, setIsFilterBarOpen] = useState<boolean>(() => {
+    const saved = localStorage.getItem('accounts_filter_bar_open');
+    return saved === null ? true : saved === 'true';
+  });
+  useEffect(() => {
+    localStorage.setItem('accounts_filter_bar_open', String(isFilterBarOpen));
+  }, [isFilterBarOpen]);
   const [importProgress, setImportProgress] = useState<{
     current: number;
     total: number;
@@ -108,6 +166,13 @@ function Accounts() {
 
   const location = useLocation();
   useEffect(() => {
+    const paramTab = new URLSearchParams(location.search).get("tab");
+    if (paramTab === "aistudio" || paramTab === "antigravity") {
+      setProviderTab(paramTab);
+    }
+  }, [location.search]);
+
+  useEffect(() => {
     if (location.state && (location.state as any).filter) {
       const targetFilter = (location.state as any).filter as FilterType;
       if (['all', 'pro', 'ultra', 'enterprise', 'free', 'abnormal'].includes(targetFilter)) {
@@ -126,6 +191,9 @@ function Accounts() {
   const [isWarmuping, setIsWarmuping] = useState(false);
   const [refreshingIds, setRefreshingIds] = useState<Set<string>>(new Set());
   const [errorAccountId, setErrorAccountId] = useState<string | null>(null);
+  const [refreshJob, setRefreshJob] = useState<AccountRefreshJobStatus | null>(null);
+  const refreshLastCompletedRef = useRef<number>(0);
+  const refreshWasRunningRef = useRef<boolean>(false);
 
   const executeSingleWarmup = async (accountId: string) => {
     setRefreshingIds((prev) => {
@@ -312,12 +380,14 @@ function Accounts() {
     setCurrentPage(1);
   }, [viewMode]);
 
-  // 搜索过滤逻辑
+  // 搜索过滤逻辑 (支持邮箱 / 备注标签 / 昵称)
   const searchedAccounts = useMemo(() => {
-    if (!searchQuery) return accounts;
-    const lowQuery = searchQuery.toLowerCase();
-    return accounts.filter((a) => a.email.toLowerCase().includes(lowQuery));
+    if (!searchQuery.trim()) return accounts;
+    return accounts.filter((a) => matchesAccountSearch(a, searchQuery));
   }, [accounts, searchQuery]);
+
+  // 预计算每个账号的 Claude/Gemini 配额与能力快照
+  const quotaSnapshotMap = useMemo(() => buildQuotaSnapshotMap(accounts), [accounts]);
 
   // 计算各筛选状态下的数量 (基于搜索结果)
   const filterCounts = useMemo(() => {
@@ -331,12 +401,33 @@ function Accounts() {
     };
   }, [searchedAccounts]);
 
-  // 过滤和搜索最终结果
-  const filteredAccounts = useMemo(() => {
-    if (filter === "all") return searchedAccounts;
-    if (filter === "abnormal") return searchedAccounts.filter(isAccountAbnormal);
-    return searchedAccounts.filter((a) => getAccountTier(a) === filter);
+  // 先按 Tier / 异常维度过滤，供二级反代状态计数使用
+  const tierFilteredAccounts = useMemo(() => {
+    return searchedAccounts.filter((a) => matchesTierFilter(a, filter));
   }, [searchedAccounts, filter]);
+
+  const proxyStatusCounts = useMemo(() => {
+    return {
+      all: tierFilteredAccounts.length,
+      proxy_active: tierFilteredAccounts.filter((a) => matchesProxyFilter(a, 'proxy_active')).length,
+      proxy_disabled: tierFilteredAccounts.filter((a) => matchesProxyFilter(a, 'proxy_disabled')).length,
+      disabled: tierFilteredAccounts.filter((a) => matchesProxyFilter(a, 'disabled')).length,
+    };
+  }, [tierFilteredAccounts]);
+
+  // 叠加二级多维筛选 (反代状态、Claude/Gemini余量、模型能力) 与排序
+  const filteredAccounts = useMemo(() => {
+    return applyAccountSubFiltersAndSort(tierFilteredAccounts, subFilters, quotaSnapshotMap);
+  }, [tierFilteredAccounts, subFilters, quotaSnapshotMap]);
+
+  const activeSubFilterCount = useMemo(() => countActiveSubFilters(subFilters), [subFilters]);
+  const hasAnyActiveFilter = filter !== 'all' || Boolean(searchQuery.trim()) || activeSubFilterCount > 0;
+
+  const handleResetAllFilters = () => {
+    setSearchQuery('');
+    setFilter('all');
+    setSubFilters(DEFAULT_ACCOUNT_SUB_FILTERS);
+  };
 
   // Pagination Logic
   const paginatedAccounts = useMemo(() => {
@@ -352,7 +443,7 @@ function Accounts() {
   useEffect(() => {
     setSelectedIds(new Set());
     setCurrentPage(1);
-  }, [filter, searchQuery]);
+  }, [filter, searchQuery, subFilters]);
 
   const handleToggleSelect = (id: string) => {
     const newSet = new Set(selectedIds);
@@ -410,6 +501,26 @@ function Accounts() {
   };
 
   const handleRefresh = async (accountId: string) => {
+    if (!refreshJob?.running) {
+      try {
+        refreshLastCompletedRef.current = 0;
+        refreshWasRunningRef.current = true;
+        const st = await startAccountRefreshJob([accountId]);
+        setRefreshJob(st);
+        showToast("已启动后台配额刷新（刷新网页不会中断）", "info");
+        void syncRefreshJobStatus();
+        return;
+      } catch (error) {
+        refreshWasRunningRef.current = false;
+        const msg = String(error);
+        if (!msg.includes("正在执行") && !msg.includes("409")) {
+          showToast(`${t("common.error")}: ${msg}`, "error");
+          return;
+        }
+        // 已有批量刷新在运行时，降级为单账号同步请求，不阻塞用户单点刷新
+      }
+    }
+
     setRefreshingIds((prev) => {
       const next = new Set(prev);
       next.add(accountId);
@@ -518,70 +629,93 @@ function Accounts() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isRefreshConfirmOpen, setIsRefreshConfirmOpen] = useState(false);
 
+  const syncRefreshJobStatus = useCallback(async () => {
+    try {
+      const st = await getAccountRefreshJobStatus();
+      setRefreshJob(st);
+      if (st.running) {
+        refreshWasRunningRef.current = true;
+        if (st.completed > refreshLastCompletedRef.current) {
+          refreshLastCompletedRef.current = st.completed;
+          void fetchAccounts();
+        }
+      } else if (refreshWasRunningRef.current) {
+        refreshWasRunningRef.current = false;
+        refreshLastCompletedRef.current = st.completed;
+        await fetchAccounts();
+        if (st.failed === 0) {
+          showToast(
+            t("accounts.refresh_selected", { count: st.success }),
+            "success",
+          );
+        } else {
+          showToast(
+            `${t("common.success")}: ${st.success}, ${t("common.error")}: ${st.failed}`,
+            "warning",
+          );
+        }
+      }
+    } catch {
+      // Ignore transient polling failures
+    }
+  }, [fetchAccounts, t]);
+
+  useEffect(() => {
+    void syncRefreshJobStatus();
+  }, [syncRefreshJobStatus]);
+
+  useEffect(() => {
+    if (!refreshJob?.running) return;
+    const timer = setInterval(() => {
+      void syncRefreshJobStatus();
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [refreshJob?.running, syncRefreshJobStatus]);
+
+  const effectiveIsRefreshing = isRefreshing || Boolean(refreshJob?.running);
+  const effectiveRefreshingIds = useMemo(() => {
+    if (!refreshJob?.running) return refreshingIds;
+    const merged = new Set(refreshingIds);
+    refreshJob.target_account_ids.forEach((id) => merged.add(id));
+    return merged;
+  }, [refreshingIds, refreshJob]);
+
   const handleRefreshClick = () => {
     setIsRefreshConfirmOpen(true);
   };
 
   const executeRefresh = async () => {
     setIsRefreshConfirmOpen(false);
+    if (refreshJob?.running) {
+      showToast("后台配额刷新正在进行中，刷新页面也不会中断，请等待当前任务完成", "info");
+      return;
+    }
     setIsRefreshing(true);
     try {
       const isBatch = selectedIds.size > 0;
-      let successCount = 0;
-      let failedCount = 0;
-      const details: string[] = [];
-
-      if (isBatch) {
-        // 批量刷新选中
-        const ids = Array.from(selectedIds);
-        setRefreshingIds(new Set(ids));
-
-        const results = await Promise.allSettled(
-          ids.map((id) => refreshQuota(id)),
-        );
-
-        results.forEach((result, index) => {
-          const id = ids[index];
-          const email = accounts.find((a) => a.id === id)?.email || id;
-          if (result.status === "fulfilled") {
-            successCount++;
-          } else {
-            failedCount++;
-            details.push(`${email}: ${result.reason}`);
-          }
-        });
-      } else {
-        // 刷新所有
-        setRefreshingIds(new Set(accounts.map((a) => a.id)));
-        const stats = await useAccountStore.getState().refreshAllQuotas();
-        if (stats) {
-          successCount = stats.success;
-          failedCount = stats.failed;
-          details.push(...stats.details);
-        }
-      }
-
-      if (failedCount === 0) {
-        showToast(
-          t("accounts.refresh_selected", { count: successCount }),
-          "success",
-        );
-      } else {
-        showToast(
-          `${t("common.success")}: ${successCount}, ${t("common.error")}: ${failedCount}`,
-          "warning",
-        );
-        // You might want to show details in a different way, but for toast, keep it simple or use a "view details" action if supported.
-        // For now, simpler toast is better than a huge alert.
-        if (details.length > 0) {
-          console.warn("Refresh failures:", details);
-        }
-      }
+      const targetIds = isBatch ? Array.from(selectedIds) : undefined;
+      refreshLastCompletedRef.current = 0;
+      refreshWasRunningRef.current = true;
+      const st = await startAccountRefreshJob(targetIds);
+      setRefreshJob(st);
+      showToast(
+        isBatch
+          ? `已启动选中 ${st.total} 个账号的后台刷新任务（刷新网页不会中断）`
+          : `已启动全部 ${st.total} 个账号的后台刷新任务（刷新网页不会中断）`,
+        "info",
+      );
+      void syncRefreshJobStatus();
     } catch (error) {
-      showToast(`${t("common.error")}: ${error}`, "error");
+      refreshWasRunningRef.current = false;
+      const msg = String(error);
+      if (msg.includes("正在执行") || msg.includes("409")) {
+        showToast("后台配额刷新任务已在执行中，正在同步进度…", "info");
+        void syncRefreshJobStatus();
+      } else {
+        showToast(`${t("common.error")}: ${msg}`, "error");
+      }
     } finally {
       setIsRefreshing(false);
-      setRefreshingIds(new Set());
     }
   };
 
@@ -837,6 +971,62 @@ function Accounts() {
         onChange={handleFileChange}
       />
 
+      {/* 渠道分页切换：Antigravity / AI Studio */}
+      <div className="flex-none flex items-center justify-between gap-3">
+        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-gray-100/90 dark:bg-base-200 border border-gray-200/70 dark:border-base-300/60">
+          <button
+            type="button"
+            onClick={() => setProviderTab("antigravity")}
+            className={cn(
+              "px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2",
+              providerTab === "antigravity"
+                ? "bg-white dark:bg-base-100 text-blue-600 dark:text-blue-400 shadow-sm ring-1 ring-black/5"
+                : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content",
+            )}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Antigravity</span>
+            <span
+              className={cn(
+                "px-1.5 py-0.5 rounded-md text-[10px] font-bold",
+                providerTab === "antigravity"
+                  ? "bg-blue-100 dark:bg-blue-500/20 text-blue-600 dark:text-blue-400"
+                  : "bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400",
+              )}
+            >
+              {accounts.length}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setProviderTab("aistudio")}
+            className={cn(
+              "px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2",
+              providerTab === "aistudio"
+                ? "bg-white dark:bg-base-100 text-indigo-600 dark:text-indigo-400 shadow-sm ring-1 ring-black/5"
+                : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content",
+            )}
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            <span>AI Studio</span>
+            <span
+              className={cn(
+                "px-1.5 py-0.5 rounded-md text-[10px] font-bold",
+                providerTab === "aistudio"
+                  ? "bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400"
+                  : "bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400",
+              )}
+            >
+              {aiStudioCount}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {providerTab === "aistudio" ? (
+        <AiStudioAccountsPanel onCountChange={setAiStudioCount} />
+      ) : (
+        <>
       {/* 顶部工具栏:搜索、过滤和操作按钮 */}
       <div className="flex-none flex flex-wrap items-center gap-2">
         {/* 搜索框 - 响应式:大屏显示输入框,小屏显示图标 */}
@@ -1064,6 +1254,27 @@ function Accounts() {
           </button>
         </div>
 
+        {/* 高级筛选折叠开关 */}
+        <button
+          type="button"
+          onClick={() => setIsFilterBarOpen((prev) => !prev)}
+          className={cn(
+            "px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0",
+            isFilterBarOpen || activeSubFilterCount > 0
+              ? "bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border-blue-200/80 dark:border-blue-800/60"
+              : "bg-gray-100/80 dark:bg-base-200 text-gray-600 dark:text-gray-300 border-gray-200/50 dark:border-white/5 hover:bg-white dark:hover:bg-base-100"
+          )}
+          title={t('accounts.filter_toggle', '展开或收起多维筛选条件')}
+        >
+          <Filter className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">{t('accounts.filter_btn', '筛选')}</span>
+          {activeSubFilterCount > 0 && (
+            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-blue-600 text-white leading-none">
+              {activeSubFilterCount}
+            </span>
+          )}
+        </button>
+
         <div className="flex-1 min-w-[8px]" />
 
         {/* 操作按钮组 */}
@@ -1117,7 +1328,7 @@ function Accounts() {
 
           <RefreshMenuControl
             onRefresh={handleRefreshClick}
-            isRefreshing={isRefreshing}
+            isRefreshing={effectiveIsRefreshing}
             selectedCount={selectedIds.size}
           />
 
@@ -1178,15 +1389,188 @@ function Accounts() {
         </div>
       </div>
 
+      {/* 多维筛选条件栏 */}
+      {isFilterBarOpen && (
+        <div className="flex-none flex flex-wrap items-center gap-2 px-3 py-1.5 bg-white/90 dark:bg-base-100/90 rounded-xl border border-gray-200/70 dark:border-base-300/60 shadow-xs text-[11px]">
+          {/* 反代/停用状态筛选 */}
+          <div className="flex items-center gap-1 bg-gray-100/80 dark:bg-base-200 p-0.5 rounded-lg border border-gray-200/40 dark:border-white/5 shrink-0">
+            {(
+              [
+                { key: 'all', label: t('accounts.filter_proxy_all', '全部状态'), count: proxyStatusCounts.all },
+                { key: 'proxy_active', label: t('accounts.filter_proxy_active', '反代启用'), count: proxyStatusCounts.proxy_active },
+                { key: 'proxy_disabled', label: t('accounts.filter_proxy_disabled', '反代已禁用'), count: proxyStatusCounts.proxy_disabled },
+                { key: 'disabled', label: t('accounts.filter_account_disabled', '已停用'), count: proxyStatusCounts.disabled },
+              ] as { key: ProxyFilterType; label: string; count: number }[]
+            ).map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                onClick={() => setSubFilters((prev) => ({ ...prev, proxyFilter: opt.key }))}
+                className={cn(
+                  "px-2 py-1 rounded-md font-medium transition-all flex items-center gap-1 whitespace-nowrap",
+                  subFilters.proxyFilter === opt.key
+                    ? "bg-white dark:bg-base-100 text-blue-600 dark:text-blue-400 shadow-xs"
+                    : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content"
+                )}
+              >
+                <span>{opt.label}</span>
+                <span className={cn(
+                  "px-1 py-0.2 rounded text-[10px] font-bold",
+                  subFilters.proxyFilter === opt.key
+                    ? "bg-blue-100 dark:bg-blue-500/20 text-blue-600 dark:text-blue-400"
+                    : "bg-gray-200/80 dark:bg-gray-700 text-gray-500 dark:text-gray-400"
+                )}>
+                  {opt.count}
+                </span>
+              </button>
+            ))}
+          </div>
+
+          {/* Claude 配额筛选 */}
+          <select
+            aria-label={t('accounts.filter_claude_quota', 'Claude 配额筛选')}
+            value={subFilters.claudeFilter}
+            onChange={(e) => setSubFilters((prev) => ({ ...prev, claudeFilter: e.target.value as QuotaFilterType }))}
+            className={cn(
+              "px-2.5 py-1 rounded-lg border text-[11px] font-medium bg-white dark:bg-base-200 text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500/30 cursor-pointer",
+              subFilters.claudeFilter !== 'all'
+                ? "border-blue-400 dark:border-blue-500 text-blue-600 dark:text-blue-400"
+                : "border-gray-200 dark:border-base-300"
+            )}
+          >
+            <option value="all">{t('accounts.filter_claude_all', 'Claude: 全部')}</option>
+            <option value="available">{t('accounts.filter_claude_avail', 'Claude > 0% (有余量)')}</option>
+            <option value="full">{t('accounts.filter_claude_full', 'Claude 100% (满额)')}</option>
+            <option value="exhausted">{t('accounts.filter_claude_zero', 'Claude 0% (已耗尽)')}</option>
+          </select>
+
+          {/* Gemini 配额筛选 */}
+          <select
+            aria-label={t('accounts.filter_gemini_quota', 'Gemini 配额筛选')}
+            value={subFilters.geminiFilter}
+            onChange={(e) => setSubFilters((prev) => ({ ...prev, geminiFilter: e.target.value as QuotaFilterType }))}
+            className={cn(
+              "px-2.5 py-1 rounded-lg border text-[11px] font-medium bg-white dark:bg-base-200 text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500/30 cursor-pointer",
+              subFilters.geminiFilter !== 'all'
+                ? "border-blue-400 dark:border-blue-500 text-blue-600 dark:text-blue-400"
+                : "border-gray-200 dark:border-base-300"
+            )}
+          >
+            <option value="all">{t('accounts.filter_gemini_all', 'Gemini: 全部')}</option>
+            <option value="available">{t('accounts.filter_gemini_avail', 'Gemini > 0% (有余量)')}</option>
+            <option value="full">{t('accounts.filter_gemini_full', 'Gemini 100% (满额)')}</option>
+            <option value="exhausted">{t('accounts.filter_gemini_zero', 'Gemini 0% (已耗尽)')}</option>
+          </select>
+
+          {/* 模型能力筛选 */}
+          <select
+            aria-label={t('accounts.filter_capability', '模型能力筛选')}
+            value={subFilters.capabilityFilter}
+            onChange={(e) => setSubFilters((prev) => ({ ...prev, capabilityFilter: e.target.value as CapabilityFilterType }))}
+            className={cn(
+              "px-2.5 py-1 rounded-lg border text-[11px] font-medium bg-white dark:bg-base-200 text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500/30 cursor-pointer",
+              subFilters.capabilityFilter !== 'all'
+                ? "border-blue-400 dark:border-blue-500 text-blue-600 dark:text-blue-400"
+                : "border-gray-200 dark:border-base-300"
+            )}
+          >
+            <option value="all">{t('accounts.filter_cap_all', '模型能力: 全部')}</option>
+            <option value="flagship">{t('accounts.filter_cap_flagship', '旗舰 (Neon/Carbon)')}</option>
+            <option value="claude_55">{t('accounts.filter_cap_claude55', '支持 Claude 5.5')}</option>
+            <option value="claude_46">{t('accounts.filter_cap_claude46', '支持 Claude 4.6')}</option>
+          </select>
+
+          {/* 排序方式 */}
+          <select
+            aria-label={t('accounts.sort_by', '排序方式')}
+            value={subFilters.sortBy}
+            onChange={(e) => setSubFilters((prev) => ({ ...prev, sortBy: e.target.value as AccountSortType }))}
+            className={cn(
+              "px-2.5 py-1 rounded-lg border text-[11px] font-medium bg-white dark:bg-base-200 text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500/30 cursor-pointer",
+              subFilters.sortBy !== 'default'
+                ? "border-blue-400 dark:border-blue-500 text-blue-600 dark:text-blue-400"
+                : "border-gray-200 dark:border-base-300"
+            )}
+          >
+            <option value="default">{t('accounts.sort_default', '排序: 默认顺序')}</option>
+            <option value="claude_desc">{t('accounts.sort_claude_desc', '按 Claude 余量 ↓')}</option>
+            <option value="gemini_desc">{t('accounts.sort_gemini_desc', '按 Gemini 余量 ↓')}</option>
+            <option value="priority_asc">{t('accounts.sort_priority_asc', '按优先级 (1→100)')}</option>
+            <option value="last_used_desc">{t('accounts.sort_last_used_desc', '按最近使用 ↓')}</option>
+          </select>
+
+          <div className="flex-1" />
+
+          {hasAnyActiveFilter && (
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-gray-500 dark:text-gray-400 font-medium">
+                {t('accounts.filter_matched', {
+                  matched: filteredAccounts.length,
+                  total: accounts.length,
+                  defaultValue: `命中 ${filteredAccounts.length} / ${accounts.length}`,
+                })}
+              </span>
+              <button
+                type="button"
+                onClick={handleResetAllFilters}
+                className="px-2 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 dark:bg-base-200 dark:hover:bg-base-300 text-gray-600 dark:text-gray-300 font-medium flex items-center gap-1 transition-colors"
+                title={t('accounts.reset_filters', '重置所有筛选条件')}
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>{t('accounts.reset_filters_short', '重置')}</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 后台配额刷新实时状态条 (刷新页面后自动恢复显示) */}
+      {refreshJob?.running && (
+        <div className="flex-none flex items-center justify-between gap-3 px-3.5 py-2 rounded-xl bg-blue-50/90 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-800/50 text-xs text-blue-700 dark:text-blue-300">
+          <div className="flex items-center gap-2 min-w-0">
+            <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+            <span className="font-semibold shrink-0">
+              后台配额刷新中 ({refreshJob.completed}/{refreshJob.total})
+            </span>
+            {refreshJob.current_account_email && (
+              <span className="truncate font-mono text-[11px] text-blue-600 dark:text-blue-400">
+                当前: {refreshJob.current_account_email}
+              </span>
+            )}
+          </div>
+          <span className="text-[11px] text-blue-600/80 dark:text-blue-400/80 shrink-0 hidden sm:inline">
+            服务端后台持久化执行 · 刷新网页不断开
+          </span>
+        </div>
+      )}
+
       {/* 账号列表内容区域 */}
       <div className="flex-1 min-h-0 relative" ref={containerRef}>
-        {viewMode === "list" ? (
+        {accounts.length > 0 && filteredAccounts.length === 0 ? (
+          <div className="h-full bg-white dark:bg-base-100 rounded-2xl p-12 shadow-sm border border-gray-100 dark:border-base-200 flex flex-col items-center justify-center text-center">
+            <Filter className="w-8 h-8 text-gray-300 dark:text-gray-600 mb-3" />
+            <p className="text-sm font-medium text-gray-600 dark:text-gray-300 mb-1">
+              {t('accounts.filter_empty_title', '没有符合当前筛选条件的账号')}
+            </p>
+            <p className="text-xs text-gray-400 mb-4">
+              {t('accounts.filter_empty_desc', '可尝试调整反代状态、模型余量或搜索关键词')}
+            </p>
+            <button
+              type="button"
+              onClick={handleResetAllFilters}
+              className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium flex items-center gap-1.5 transition-colors shadow-xs"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{t('accounts.reset_filters', '重置所有筛选条件')}</span>
+            </button>
+          </div>
+        ) : viewMode === "list" ? (
           <div className="h-full bg-white dark:bg-base-100 rounded-2xl shadow-sm border border-gray-100 dark:border-base-200 flex flex-col overflow-hidden">
             <div className="flex-1 overflow-y-auto">
               <AccountTable
                 accounts={paginatedAccounts}
                 selectedIds={selectedIds}
-                refreshingIds={refreshingIds}
+                refreshingIds={effectiveRefreshingIds}
                 onToggleSelect={handleToggleSelect}
                 onToggleAll={handleToggleAll}
                 currentAccountId={currentAccount?.id || null}
@@ -1216,7 +1600,7 @@ function Accounts() {
             <AccountGrid
               accounts={paginatedAccounts}
               selectedIds={selectedIds}
-              refreshingIds={refreshingIds}
+              refreshingIds={effectiveRefreshingIds}
               onToggleSelect={handleToggleSelect}
               currentAccountId={currentAccount?.id || null}
               activeClients={activeClients}
@@ -1404,6 +1788,8 @@ function Accounts() {
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </motion.div>
   );

@@ -145,6 +145,24 @@ pub(crate) fn classify_macos_security_failure(
     KeychainLookupOutcome::NotFound
 }
 
+/// On macOS passive Keychain probes (`bypass_cache == false`), `errSecInteractionNotAllowed`
+/// (`-25308`) means the Keychain item's ACL does not trust this binary and would pop up a
+/// password prompt via `/usr/bin/security`. Suppress the prompt by mapping it to `Denied`
+/// so passive readers fall back to passwordless local credential files instead.
+#[allow(dead_code)]
+pub(crate) fn resolve_macos_interaction_required(
+    bypass_cache: bool,
+    status: i32,
+) -> Option<KeychainLookupOutcome> {
+    if bypass_cache {
+        return None;
+    }
+    Some(KeychainLookupOutcome::Denied(format!(
+        "macOS Keychain interaction required (OSStatus {})",
+        status
+    )))
+}
+
 #[allow(dead_code)]
 pub(crate) fn classify_linux_secret_tool_failure(
     exit_code: Option<i32>,
@@ -603,6 +621,7 @@ mod macos_keychain_ffi {
     pub(super) enum SilentKeychainRead {
         Found(String),
         NotFound,
+        InteractionRequired(OSStatus),
         NeedsSubprocessFallback,
         Denied(OSStatus),
     }
@@ -654,7 +673,7 @@ mod macos_keychain_ffi {
                 SilentKeychainRead::Found(String::from_utf8_lossy(bytes).trim().to_string())
             }
             ERR_SEC_ITEM_NOT_FOUND => SilentKeychainRead::NotFound,
-            ERR_SEC_INTERACTION_NOT_ALLOWED => SilentKeychainRead::NeedsSubprocessFallback,
+            ERR_SEC_INTERACTION_NOT_ALLOWED => SilentKeychainRead::InteractionRequired(status),
             ERR_SEC_AUTH_FAILED | ERR_SEC_USER_CANCELED => SilentKeychainRead::Denied(status),
             _ => SilentKeychainRead::NeedsSubprocessFallback,
         }
@@ -707,6 +726,15 @@ fn read_macos_keychain_generic_password(
             }
             macos_keychain_ffi::SilentKeychainRead::NotFound => {
                 return KeychainLookupOutcome::NotFound;
+            }
+            macos_keychain_ffi::SilentKeychainRead::InteractionRequired(status) => {
+                if let Some(outcome) = resolve_macos_interaction_required(bypass_cache, status) {
+                    crate::modules::logger::log_warn(&format!(
+                        "[Keychain] Passive macOS Keychain read requires authentication for {}:{}; skipping prompt and suppressing passive probes until explicit switch/write (OSStatus {})",
+                        service, account, status
+                    ));
+                    return outcome;
+                }
             }
             macos_keychain_ffi::SilentKeychainRead::Denied(status) => {
                 let reason = format!(
@@ -2020,11 +2048,14 @@ pub(crate) fn read_from_system_keyring_only(
 }
 
 /// Passive status detection reader for system credentials:
-/// uses single-flight coordination, short TTL cache, and denial cooldown on macOS,
-/// falling back cleanly to passwordless local credential files when Keychain is denied or absent.
+/// Reads only passwordless local credential files (`~/.gemini/antigravity-cli/antigravity-oauth-token`,
+/// `~/.gemini/jetski-standalone-oauth-token`, `~/.gemini/oauth_creds.json`) and never probes
+/// macOS Keychain / Linux Secret Service periodically.
+/// Explicit user actions (`sync_account_from_db`, imports, switch verification) continue using
+/// `read_from_system_keyring_only()` / `read_from_system_keyring()`.
 pub(crate) fn read_from_system_keyring_passive(
 ) -> Result<crate::modules::migration::ImportedOAuthState, String> {
-    read_system_credentials(true, false)
+    read_from_file_credentials()
 }
 
 fn verify_agy_credentials(expected: &str, stored: &str) -> Result<(), String> {
@@ -3434,6 +3465,15 @@ mod tests {
             classify_macos_security_failure(Some(51), "Authentication failed."),
             KeychainLookupOutcome::Denied(_)
         ));
+    }
+
+    #[test]
+    fn test_resolve_macos_interaction_required_suppresses_passive_prompt() {
+        assert!(matches!(
+            resolve_macos_interaction_required(false, -25308),
+            Some(KeychainLookupOutcome::Denied(msg)) if msg.contains("-25308")
+        ));
+        assert_eq!(resolve_macos_interaction_required(true, -25308), None);
     }
 
     #[test]

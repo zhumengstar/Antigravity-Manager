@@ -10,6 +10,70 @@ export interface ModelPricingRule {
     cached: number; // $ per 1M tokens
 }
 
+/**
+ * Default model pricing rules ($/1M tokens), aligned with New API (/api/pricing & ratio options).
+ * More specific model IDs are placed before generic family fallbacks so prefix matching stays deterministic.
+ */
+export const DEFAULT_MODEL_PRICING: Record<string, ModelPricingRule> = {
+    // Google Gemini 4 系列
+    'gemini-4-neon': { input: 3.00, output: 15.00, cached: 0.15 },
+    'gemini-4-argon': { input: 2.00, output: 10.00, cached: 0.10 },
+    'gemini-4-carbon': { input: 2.00, output: 10.00, cached: 0.10 },
+    'gemini-4-hydrogen': { input: 1.50, output: 7.50, cached: 0.075 },
+    // Google Gemini Orchestrator / Agent 系列
+    'gemini-pro-orchestrator': { input: 2.00, output: 12.00, cached: 0.20 },
+    'gemini-pro-agent': { input: 2.00, output: 12.00, cached: 0.20 },
+    // Google Gemini 3.x / 2.x 系列
+    'gemini-3.8-flash': { input: 0.75, output: 3.75, cached: 0.075 },
+    'gemini-3.7-flash': { input: 0.75, output: 3.75, cached: 0.075 },
+    'gemini-3.6-flash-high': { input: 0.75, output: 3.75, cached: 0.075 },
+    'gemini-3.6-flash-medium': { input: 0.75, output: 3.75, cached: 0.075 },
+    'gemini-3.6-flash-low': { input: 0.75, output: 3.75, cached: 0.075 },
+    'gemini-3.6-flash-tiered': { input: 0.75, output: 3.75, cached: 0.075 },
+    'gemini-3.6-flash': { input: 1.50, output: 7.50, cached: 0.15 },
+    'gemini-3.5-flash-lite': { input: 0.30, output: 2.50, cached: 0.00 },
+    'gemini-3.5-flash': { input: 1.50, output: 9.00, cached: 0.15 },
+    'gemini-3.1-pro': { input: 2.00, output: 12.00, cached: 0.20 },
+    'gemini-3.1-flash-image': { input: 0.50, output: 60.00, cached: 0.00 },
+    'gemini-3.1-flash-lite': { input: 0.25, output: 1.50, cached: 0.025 },
+    'gemini-3-flash': { input: 0.50, output: 3.00, cached: 0.05 },
+    'gemini-3-pro-image': { input: 2.00, output: 120.00, cached: 0.00 },
+    'gemini-3-pro': { input: 2.00, output: 12.00, cached: 0.20 },
+    'gemini-2.5-pro': { input: 1.25, output: 10.00, cached: 0.125 },
+    'gemini-2.5-flash-lite': { input: 0.10, output: 0.40, cached: 0.01 },
+    'gemini-2.5-flash': { input: 0.30, output: 2.50, cached: 0.03 },
+    'gemini-2.0-flash': { input: 0.10, output: 0.40, cached: 0.025 },
+    'gemini-flash': { input: 0.75, output: 3.75, cached: 0.075 },
+    'gemini-pro': { input: 2.00, output: 12.00, cached: 0.20 },
+    // Anthropic Claude 系列
+    'claude-opus-5-5-high': { input: 5.00, output: 25.00, cached: 5.00 },
+    'claude-opus-5-5-medium': { input: 5.00, output: 25.00, cached: 5.00 },
+    'claude-opus-5-5-low': { input: 5.00, output: 25.00, cached: 5.00 },
+    'claude-opus-5-5': { input: 4.00, output: 25.00, cached: 4.00 },
+    'claude-opus-4-6': { input: 5.00, output: 25.00, cached: 5.00 },
+    'claude-sonnet-5-5': { input: 3.00, output: 15.00, cached: 3.00 },
+    'claude-sonnet-5': { input: 2.00, output: 10.00, cached: 2.00 },
+    'claude-sonnet-4-6': { input: 3.00, output: 15.00, cached: 3.00 },
+    'claude-haiku-4-5': { input: 1.00, output: 5.00, cached: 1.00 },
+    'claude-fable-5': { input: 10.00, output: 50.00, cached: 10.00 },
+    'claude-sonnet': { input: 3.00, output: 15.00, cached: 3.00 },
+    'claude-opus': { input: 5.00, output: 25.00, cached: 5.00 },
+    'claude-haiku': { input: 1.00, output: 5.00, cached: 1.00 },
+    'claude-fable': { input: 10.00, output: 50.00, cached: 10.00 },
+    // OpenAI / GPT-OSS 系列
+    'gpt-oss-120b': { input: 0.50, output: 2.00, cached: 0.05 },
+    'gpt-4o-mini': { input: 0.15, output: 0.60, cached: 0.075 },
+    'gpt-4o': { input: 2.50, output: 10.00, cached: 1.25 },
+    'gpt-5.6-sol': { input: 5.00, output: 30.00, cached: 0.50 },
+    'gpt-5.6-terra': { input: 2.00, output: 12.00, cached: 0.20 },
+    'gpt-5.5': { input: 5.00, output: 30.00, cached: 0.50 },
+    'gpt-5': { input: 1.25, output: 10.00, cached: 0.125 },
+    'o3-mini': { input: 1.10, output: 4.40, cached: 0.55 },
+    'o1': { input: 15.00, output: 60.00, cached: 7.50 },
+    // 默认兜底
+    'default': { input: 1.00, output: 5.00, cached: 0.10 },
+};
+
 export interface ModelTokenStats {
     model: string;
     total_input_tokens: number;

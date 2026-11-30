@@ -42,6 +42,7 @@ import { AppleBentoView } from '../components/token_stats/AppleBentoView';
 import { CyberCockpitView } from '../components/token_stats/CyberCockpitView';
 import { PricingModal } from '../components/token_stats/PricingModal';
 import {
+    DEFAULT_MODEL_PRICING,
     resolvePricingRule,
     groupModelTokenStatsByFamily,
     getModelFamilyId,
@@ -94,32 +95,9 @@ export interface TokenStatsSummary {
     avg_ttft_ms?: number;
 }
 
-export const DEFAULT_PRICING: Record<string, ModelPricingRule> = {
-    // Google Gemini 家族系列
-    'gemini-flash': { input: 0.75, output: 3.75, cached: 0.075 },
-    'gemini-pro': { input: 2.00, output: 12.00, cached: 0.20 },
-    'gemini-2.0-flash': { input: 0.10, output: 0.40, cached: 0.025 },
-    'gemini-4-neon': { input: 2.00, output: 12.00, cached: 0.20 },
-    'gemini-4-carbon': { input: 2.00, output: 12.00, cached: 0.20 },
-    'gemini-4-argon': { input: 2.00, output: 12.00, cached: 0.20 },
-    'gemini-4-hydrogen': { input: 0.75, output: 3.75, cached: 0.075 },
-    'gemini-pro-orchestrator': { input: 2.00, output: 12.00, cached: 0.20 },
-    // Anthropic Claude 家族系列
-    'claude-sonnet': { input: 3.00, output: 15.00, cached: 0.30 },
-    'claude-opus': { input: 5.00, output: 25.00, cached: 0.50 },
-    'claude-haiku': { input: 0.80, output: 4.00, cached: 0.08 },
-    'claude-fable': { input: 5.00, output: 25.00, cached: 0.50 },
-    // OpenAI 系列
-    'gpt-4o': { input: 2.50, output: 10.00, cached: 1.25 },
-    'gpt-4o-mini': { input: 0.15, output: 0.60, cached: 0.075 },
-    'gpt-5': { input: 2.50, output: 10.00, cached: 1.25 },
-    'o3-mini': { input: 1.10, output: 4.40, cached: 0.55 },
-    'o1': { input: 15.00, output: 60.00, cached: 7.50 },
-    // 默认兜底
-    'default': { input: 1.00, output: 5.00, cached: 0.10 },
-};
+export const DEFAULT_PRICING: Record<string, ModelPricingRule> = DEFAULT_MODEL_PRICING;
 
-const PRICING_STORAGE_KEY = 'antigravity_model_pricing_v2026';
+const PRICING_STORAGE_KEY = 'antigravity_model_pricing_v2026_11';
 const DASHBOARD_MODE_KEY = 'antigravity_token_stats_dashboard_mode';
 const TIME_RANGE_KEY = 'antigravity_token_stats_time_range';
 const MINUTE_SPAN_KEY = 'antigravity_token_stats_minute_span';

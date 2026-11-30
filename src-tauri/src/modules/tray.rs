@@ -917,7 +917,7 @@ pub fn update_tray_menus(app: &tauri::AppHandle) {
                 "Antigravity Manager\n{}: {}",
                 texts.current, texts.no_account
             );
-            #[allow(unused_mut)]
+            #[cfg(target_os = "macos")]
             let mut macos_title: Option<String> = None;
 
             if let Some(account_result) = loaded_account {
@@ -939,7 +939,10 @@ pub fn update_tray_menus(app: &tauri::AppHandle) {
                                 "Antigravity Manager ({})\n{}",
                                 email_display, forbidden_msg
                             );
-                            macos_title = Some("🚫".to_string());
+                            #[cfg(target_os = "macos")]
+                            {
+                                macos_title = Some("🚫".to_string());
+                            }
                         } else {
                             let key_quotas = extract_key_quotas_from_data(&q);
                             let gemini_headline = key_quotas.gemini_pro.or(key_quotas.gemini_flash);
@@ -985,12 +988,15 @@ pub fn update_tray_menus(app: &tauri::AppHandle) {
                             );
 
                             // macOS menu bar title (concise for status bar space)
-                            macos_title = match (key_quotas.claude, gemini_headline) {
-                                (Some(c), Some(g)) => Some(format!("C:{}% G:{}%", c, g)),
-                                (Some(c), None) => Some(format!("C:{}%", c)),
-                                (None, Some(g)) => Some(format!("G:{}%", g)),
-                                _ => None,
-                            };
+                            #[cfg(target_os = "macos")]
+                            {
+                                macos_title = match (key_quotas.claude, gemini_headline) {
+                                    (Some(c), Some(g)) => Some(format!("C:{}% G:{}%", c, g)),
+                                    (Some(c), None) => Some(format!("C:{}%", c)),
+                                    (None, Some(g)) => Some(format!("G:{}%", g)),
+                                    _ => None,
+                                };
+                            }
                         }
                     } else {
                         menu_lines.push(texts.unknown_quota.clone());

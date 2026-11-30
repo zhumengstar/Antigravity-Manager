@@ -1087,6 +1087,16 @@ pub async fn test_model_connectivity(
         return Err("反代服务未运行，请先在代理页面启动反代服务".to_string());
     };
 
+    if let Some(acc_id) = target_account_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    {
+        if acc_id.starts_with("ais_") {
+            return crate::modules::aistudio::test_model_as_warmup_response(acc_id, &model).await;
+        }
+    }
+
     let accounts = crate::modules::account::list_accounts().unwrap_or_default();
 
     let (chosen_account, token, pid) = if let Some(acc_id) = target_account_id

@@ -1150,6 +1150,17 @@ pub async fn monitor_middleware(
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
 
+    let incoming_request_id = request
+        .headers()
+        .get("x-request-id")
+        .or_else(|| request.headers().get("x-oneapi-request-id"))
+        .or_else(|| request.headers().get("request-id"))
+        .or_else(|| request.headers().get("x-correlation-id"))
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+
     let request_content_type = request
         .headers()
         .get("content-type")
@@ -1216,14 +1227,12 @@ pub async fn monitor_middleware(
     let mut request = request;
     request.extensions_mut().insert(upstream_holder.clone());
 
-    let response = crate::proxy::monitor::CURRENT_UPSTREAM_CAPTURE
+    let mut response = crate::proxy::monitor::CURRENT_UPSTREAM_CAPTURE
         .scope(upstream_holder.clone(), next.run(request))
         .await;
     let upstream_request_body = upstream_holder.take();
     let upstream_request_headers = upstream_holder.take_headers();
     let upstream_attempts = upstream_holder.take_attempts();
-    let response_headers_json =
-        crate::proxy::payload_audit::headers_to_redacted_json(response.headers());
 
     // user_token_identity 已在上面从请求 extensions 中提取
 
@@ -1244,6 +1253,29 @@ pub async fn monitor_middleware(
     ) {
         return response;
     }
+
+    // 生成日志唯一 ID，并透传/回写 X-Request-Id、X-Oneapi-Request-Id 与 X-Antigravity-Request-Id，
+    // 兼容 New API / One API (读取响应头 X-Oneapi-Request-Id 作为 upstream_request_id) 及通用网关链路追踪
+    let log_id = uuid::Uuid::new_v4().to_string();
+    let trace_request_id = incoming_request_id.unwrap_or_else(|| log_id.clone());
+    if response.headers().get("x-request-id").is_none() {
+        if let Ok(hv) = axum::http::HeaderValue::from_str(&trace_request_id) {
+            response.headers_mut().insert("x-request-id", hv);
+        }
+    }
+    if response.headers().get("x-oneapi-request-id").is_none() {
+        if let Ok(hv) = axum::http::HeaderValue::from_str(&trace_request_id) {
+            response.headers_mut().insert("x-oneapi-request-id", hv);
+        }
+    }
+    if let Ok(hv) = axum::http::HeaderValue::from_str(&log_id) {
+        response
+            .headers_mut()
+            .insert("x-antigravity-request-id", hv);
+    }
+
+    let response_headers_json =
+        crate::proxy::payload_audit::headers_to_redacted_json(response.headers());
 
     let content_type = response
         .headers()
@@ -1304,7 +1336,7 @@ pub async fn monitor_middleware(
 
     let monitor = state.monitor.clone();
     let mut log = ProxyRequestLog {
-        id: uuid::Uuid::new_v4().to_string(),
+        id: log_id,
         timestamp: chrono::Utc::now().timestamp_millis(),
         method,
         url: uri,

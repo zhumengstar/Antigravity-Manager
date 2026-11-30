@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, startTransition } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
 import { request as invoke } from '../utils/request';
 import { isTauri } from '../utils/env';
 import { copyToClipboard } from '../utils/clipboard';
@@ -49,6 +50,8 @@ import { useProxyModels, getModelIcon } from '../hooks/useProxyModels';
 import GroupedSelect, { SelectOption } from '../components/common/GroupedSelect';
 import { CliSyncCard } from '../components/proxy/CliSyncCard';
 import { listAccounts } from '../services/accountService';
+import { listAiStudioAccounts } from '../services/aistudioService';
+import type { AiStudioAccount } from '../types/aistudio';
 import { motion } from 'framer-motion';
 import CircuitBreaker from '../components/settings/CircuitBreaker';
 import GlobalSystemPrompt from '../components/settings/GlobalSystemPrompt';
@@ -170,6 +173,7 @@ function CollapsibleCard({
 
 export default function ApiProxy() {
     const { t } = useTranslation();
+    const navigate = useNavigate();
 
     const { models } = useProxyModels();
 
@@ -236,6 +240,7 @@ export default function ApiProxy() {
     // [FIX #820] Fixed account mode states
     const [preferredAccountId, setPreferredAccountId] = useState<string | null>(null);
     const [availableAccounts, setAvailableAccounts] = useState<Array<{ id: string; email: string }>>([]);
+    const [availableAiStudioAccounts, setAvailableAiStudioAccounts] = useState<AiStudioAccount[]>([]);
 
     // Cloudflared (CF隧道) states
     const [cfStatus, setCfStatus] = useState<{ installed: boolean; version?: string; running: boolean; url?: string; error?: string }>({
@@ -451,11 +456,15 @@ export default function ApiProxy() {
 
 
 
-    // [FIX #820] Load available accounts for fixed account mode
+    // [FIX #820] Load available accounts for fixed account mode & AI Studio model test targets
     const loadAccounts = async () => {
         try {
-            const accounts = await listAccounts();
+            const [accounts, aistudioList] = await Promise.all([
+                listAccounts(),
+                listAiStudioAccounts().catch(() => [] as AiStudioAccount[]),
+            ]);
             setAvailableAccounts(accounts.filter(a => !a.banned).map(a => ({ id: a.id, email: a.email })));
+            setAvailableAiStudioAccounts(aistudioList.filter(a => a.enabled));
         } catch (error) {
             console.error('Failed to load accounts:', error);
         }
@@ -1995,12 +2004,24 @@ print(response.choices[0].message.content)`;
         return (
             <div className="bg-white dark:bg-base-100 rounded-xl shadow-sm border border-gray-100 dark:border-base-200 overflow-hidden">
                 <div className="px-4 py-3 border-b border-gray-100 dark:border-base-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-gray-50/40 dark:bg-base-200/40">
-                    <h2 className="text-sm font-bold text-gray-900 dark:text-base-content flex items-center gap-2">
-                        <Terminal size={16} className="text-blue-500" />
-                        <span>{t('proxy.supported_models.title')}</span>
-                    </h2>
+                    <div className="flex items-center gap-2 flex-wrap">
+                        <h2 className="text-sm font-bold text-gray-900 dark:text-base-content flex items-center gap-2">
+                            <Terminal size={16} className="text-blue-500" />
+                            <span>{t('proxy.supported_models.title')}</span>
+                        </h2>
+                        {availableAiStudioAccounts.length > 0 && (
+                            <button
+                                type="button"
+                                onClick={() => navigate('/accounts?tab=aistudio')}
+                                className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/40 transition-colors cursor-pointer"
+                                title="点击跳转账号管理 AI Studio 页查看与探测 Key 能力"
+                            >
+                                AI Studio Key 凭证 ({availableAiStudioAccounts.length})
+                            </button>
+                        )}
+                    </div>
                     <div className="flex items-center gap-2 flex-wrap shrink-0">
-                        {/* 自定义账号选择器（彻底解决原生 select 在部分系统/WKWebView 下弹窗失效问题） */}
+                        {/* 自定义账号选择器（同时支持 Antigravity 账号与 AI Studio API Key 测活） */}
                         <div className="relative inline-flex items-center" ref={accountDropdownRef}>
                             <button
                                 type="button"
@@ -2011,14 +2032,18 @@ print(response.choices[0].message.content)`;
                                 <Bot size={13} className="text-amber-500 shrink-0" />
                                 <span className="max-w-[170px] truncate text-left">
                                     {testTargetAccountId
-                                        ? availableAccounts.find(a => a.id === testTargetAccountId)?.email || testTargetAccountId
+                                        ? availableAccounts.find(a => a.id === testTargetAccountId)?.email
+                                          || (() => {
+                                              const ais = availableAiStudioAccounts.find(a => a.id === testTargetAccountId);
+                                              return ais ? `[AI Studio] ${ais.email || ais.key_preview}` : testTargetAccountId;
+                                          })()
                                         : t('proxy.supported_models.auto_dispatch')}
                                 </span>
                                 <ChevronDown size={11} className={cn("text-gray-400 shrink-0 transition-transform duration-200", accountDropdownOpen && "rotate-180")} />
                             </button>
 
                             {accountDropdownOpen && (
-                                <div className="absolute left-0 sm:right-0 sm:left-auto top-full mt-1.5 w-64 max-h-64 overflow-y-auto bg-white dark:bg-base-100 rounded-xl shadow-xl border border-gray-200 dark:border-base-300 py-1 z-50 animate-in fade-in zoom-in-95 duration-100">
+                                <div className="absolute left-0 sm:right-0 sm:left-auto top-full mt-1.5 w-72 max-h-72 overflow-y-auto bg-white dark:bg-base-100 rounded-xl shadow-xl border border-gray-200 dark:border-base-300 py-1 z-50 animate-in fade-in zoom-in-95 duration-100">
                                     <div
                                         onClick={() => {
                                             setTestTargetAccountId('');
@@ -2035,26 +2060,64 @@ print(response.choices[0].message.content)`;
                                         </div>
                                         {!testTargetAccountId && <Check size={13} className="text-amber-600 dark:text-amber-400 shrink-0" />}
                                     </div>
-                                    {availableAccounts.length > 0 && <div className="h-px bg-gray-100 dark:bg-base-200 my-1" />}
-                                    {availableAccounts.map(acc => {
-                                        const isSelected = testTargetAccountId === acc.id;
-                                        return (
-                                            <div
-                                                key={acc.id}
-                                                onClick={() => {
-                                                    setTestTargetAccountId(acc.id);
-                                                    setAccountDropdownOpen(false);
-                                                }}
-                                                className={cn(
-                                                    "flex items-center justify-between px-3 py-2 text-xs cursor-pointer transition-colors hover:bg-gray-100 dark:hover:bg-base-200",
-                                                    isSelected ? "text-blue-600 dark:text-blue-400 font-bold bg-blue-50/60 dark:bg-blue-950/20" : "text-gray-700 dark:text-gray-200"
-                                                )}
-                                            >
-                                                <span className="truncate" title={acc.email}>{acc.email}</span>
-                                                {isSelected && <Check size={13} className="text-blue-600 dark:text-blue-400 shrink-0" />}
+                                    {availableAccounts.length > 0 && (
+                                        <>
+                                            <div className="px-3 py-1 mt-1 border-t border-gray-100 dark:border-base-200 text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+                                                Antigravity ({availableAccounts.length})
                                             </div>
-                                        );
-                                    })}
+                                            {availableAccounts.map(acc => {
+                                                const isSelected = testTargetAccountId === acc.id;
+                                                return (
+                                                    <div
+                                                        key={acc.id}
+                                                        onClick={() => {
+                                                            setTestTargetAccountId(acc.id);
+                                                            setAccountDropdownOpen(false);
+                                                        }}
+                                                        className={cn(
+                                                            "flex items-center justify-between px-3 py-2 text-xs cursor-pointer transition-colors hover:bg-gray-100 dark:hover:bg-base-200",
+                                                            isSelected ? "text-blue-600 dark:text-blue-400 font-bold bg-blue-50/60 dark:bg-blue-950/20" : "text-gray-700 dark:text-gray-200"
+                                                        )}
+                                                    >
+                                                        <span className="truncate" title={acc.email}>{acc.email}</span>
+                                                        {isSelected && <Check size={13} className="text-blue-600 dark:text-blue-400 shrink-0" />}
+                                                    </div>
+                                                );
+                                            })}
+                                        </>
+                                    )}
+                                    {availableAiStudioAccounts.length > 0 && (
+                                        <>
+                                            <div className="px-3 py-1 mt-1 border-t border-gray-100 dark:border-base-200 text-[10px] font-bold text-indigo-500 uppercase tracking-wider">
+                                                AI Studio Key ({availableAiStudioAccounts.length})
+                                            </div>
+                                            {availableAiStudioAccounts.map(acc => {
+                                                const isSelected = testTargetAccountId === acc.id;
+                                                const label = acc.email || acc.key_preview;
+                                                return (
+                                                    <div
+                                                        key={acc.id}
+                                                        onClick={() => {
+                                                            setTestTargetAccountId(acc.id);
+                                                            setAccountDropdownOpen(false);
+                                                        }}
+                                                        className={cn(
+                                                            "flex items-center justify-between gap-2 px-3 py-2 text-xs cursor-pointer transition-colors hover:bg-indigo-50/60 dark:hover:bg-indigo-950/20",
+                                                            isSelected ? "text-indigo-600 dark:text-indigo-400 font-bold bg-indigo-50/80 dark:bg-indigo-950/30" : "text-gray-700 dark:text-gray-200"
+                                                        )}
+                                                    >
+                                                        <span className="truncate" title={label}>{label}</span>
+                                                        <span className="flex items-center gap-1 shrink-0">
+                                                            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300">
+                                                                {acc.tier === 'paid_pro' ? 'PRO' : acc.tier === 'free_g4' ? 'G4' : acc.tier === 'free_flash' ? 'FLASH' : acc.tier}
+                                                            </span>
+                                                            {isSelected && <Check size={13} className="text-indigo-600 dark:text-indigo-400 shrink-0" />}
+                                                        </span>
+                                                    </div>
+                                                );
+                                            })}
+                                        </>
+                                    )}
                                 </div>
                             )}
                         </div>

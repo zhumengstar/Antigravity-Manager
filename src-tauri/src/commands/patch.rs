@@ -106,6 +106,7 @@ pub async fn patch_agy_binary(file_path: String) -> Result<String, String> {
     let n = data.len();
     let mut patch_offset = None;
     let mut new_inst_bytes = None;
+    #[cfg(target_os = "macos")]
     let mut is_pe_x64 = false;
 
     // 1. Scan for x86_64 PE (Windows/Linux) pattern
@@ -128,7 +129,10 @@ pub async fn patch_agy_binary(file_path: String) -> Result<String, String> {
                     patch_offset = Some(i + 5); // Points to the jne instruction: 0f 85 ...
                                                 // Rewrite jne to 6 NOP bytes (0x90) so it falls through unconditionally
                     new_inst_bytes = Some(vec![0x90; 6]);
-                    is_pe_x64 = true;
+                    #[cfg(target_os = "macos")]
+                    {
+                        is_pe_x64 = true;
+                    }
                     break;
                 }
             }
@@ -331,6 +335,7 @@ pub struct ClaudePatchStatus {
 }
 
 /// 递归在目录下查找所有名为 claude.app 的 bundle 目录 (最大深度限制避免无限递归)
+#[cfg(target_os = "macos")]
 fn find_claude_apps_recursively(
     dir: &Path,
     max_depth: usize,
@@ -386,6 +391,7 @@ fn find_claude_apps_recursively(
 }
 
 /// 从 App Bundle 或路径中解析版本号
+#[cfg(target_os = "macos")]
 fn extract_bundle_version(app_dir: &Path) -> String {
     let plist_path = app_dir.join("Contents/Info.plist");
     if plist_path.exists() {
@@ -424,6 +430,7 @@ fn extract_bundle_version(app_dir: &Path) -> String {
 }
 
 /// 解析版本号为语义化元组 (major, minor, patch) 以便正确数值比较
+#[cfg(target_os = "macos")]
 fn parse_semver(ver: &str) -> (u32, u32, u32) {
     let clean = ver.trim_start_matches("Sandbox-").trim_start_matches('v');
     let parts: Vec<&str> = clean.split('.').collect();
@@ -435,6 +442,7 @@ fn parse_semver(ver: &str) -> (u32, u32, u32) {
 
 /// 扫描系统中所有已安装的 Claude 运行时或客户端二进制
 fn scan_all_claude_installations() -> Vec<ClaudeInstallationInfo> {
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut results: Vec<(bool, (u32, u32, u32), ClaudeInstallationInfo)> = Vec::new();
 
     #[cfg(target_os = "macos")]
@@ -866,7 +874,6 @@ pub async fn apply_claude_cowork_patch(file_path: Option<String>) -> Result<Stri
 #[tauri::command]
 pub async fn revert_claude_cowork_patch(file_path: Option<String>) -> Result<String, String> {
     let path = resolve_claude_binary_path(file_path)?;
-    let actual_path = path.to_string_lossy().to_string();
 
     if let Some(backup_path) = find_existing_backup_path(&path) {
         fs::copy(&backup_path, &path).map_err(|e| format!("从备份文件恢复失败: {}", e))?;
@@ -882,6 +889,7 @@ pub async fn revert_claude_cowork_patch(file_path: Option<String>) -> Result<Str
 
         #[cfg(target_os = "macos")]
         {
+            let actual_path = path.to_string_lossy().to_string();
             // 备份文件本身保留了官方开发者证书与原版签名，严禁执行 ad-hoc 覆盖以避免剥离官方证书与 Keychain 授权
             let _ = std::process::Command::new("/usr/bin/codesign")
                 .args(["--verify", "--verbose=2", "--", &actual_path])

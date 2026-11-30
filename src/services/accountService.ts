@@ -117,8 +117,29 @@ export interface RefreshStats {
     details: string[];
 }
 
+export interface AccountRefreshJobStatus {
+    running: boolean;
+    total: number;
+    completed: number;
+    success: number;
+    failed: number;
+    current_account_email?: string | null;
+    target_account_ids: string[];
+    started_at?: number | null;
+    finished_at?: number | null;
+    last_error?: string | null;
+}
+
 export async function refreshAllQuotas(): Promise<RefreshStats> {
     return await invoke('refresh_all_quotas');
+}
+
+export async function startAccountRefreshJob(accountIds?: string[]): Promise<AccountRefreshJobStatus> {
+    return await invoke('start_account_refresh_job', { account_ids: accountIds });
+}
+
+export async function getAccountRefreshJobStatus(): Promise<AccountRefreshJobStatus> {
+    return await invoke('get_account_refresh_job_status');
 }
 
 // OAuth

@@ -4449,9 +4449,9 @@ pub fn detect_active_clients_status() -> Result<crate::models::ActiveClientsStat
             })
             .unwrap_or(true);
 
-    // 系统钥匙串（Keyring / Secret Service）：Antigravity 2.0+ 原生经典款与 CLI 共享的核心凭据
-    // 被动状态探测使用单飞 + 短 TTL 缓存 + 拒绝冷却 + 本地文件回退，避免 macOS 并发/循环弹出钥匙串授权框；
-    // 若经典款为旧版 SQLite 且 CLI 文件凭据已命中，则无需触碰系统钥匙串。
+    // 被动状态探测仅检查本地无密码凭据文件，不再周期性探测系统钥匙串（Keyring / Secret Service），
+    // 避免 macOS 后台/刷新事件反复触发钥匙串读取或弹出授权框；
+    // 如需从系统钥匙串同步，由用户显式点击同步/导入/切号触发 `read_from_system_keyring_only()`。
     let keyring_acc = if is_classic_v2 || cli_file_acc.is_none() {
         crate::modules::integration::read_from_system_keyring_passive()
             .ok()
@@ -6685,8 +6685,40 @@ pub struct RefreshStats {
     pub details: Vec<String>,
 }
 
-/// Core logic to batch refresh all account quotas (decoupled from Tauri status)
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct AccountRefreshJobStatus {
+    pub running: bool,
+    pub total: usize,
+    pub completed: usize,
+    pub success: usize,
+    pub failed: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_account_email: Option<String>,
+    pub target_account_ids: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+}
+
+static ACCOUNT_REFRESH_JOB_STATUS: Lazy<Arc<tokio::sync::RwLock<AccountRefreshJobStatus>>> =
+    Lazy::new(|| Arc::new(tokio::sync::RwLock::new(AccountRefreshJobStatus::default())));
+
+pub async fn get_account_refresh_job_status() -> AccountRefreshJobStatus {
+    ACCOUNT_REFRESH_JOB_STATUS.read().await.clone()
+}
+
+/// Core logic to batch refresh all or selected account quotas (decoupled from Tauri status)
 pub async fn refresh_all_quotas_logic() -> Result<RefreshStats, String> {
+    refresh_quotas_filtered_with_progress(None, None).await
+}
+
+pub async fn refresh_quotas_filtered_with_progress(
+    account_ids: Option<Vec<String>>,
+    progress_holder: Option<Arc<tokio::sync::RwLock<AccountRefreshJobStatus>>>,
+) -> Result<RefreshStats, String> {
     use futures::stream::{self, StreamExt};
     let start = std::time::Instant::now();
 
@@ -6708,37 +6740,46 @@ pub async fn refresh_all_quotas_logic() -> Result<RefreshStats, String> {
     };
     let slide_delay = std::time::Duration::from_secs_f64(slide_delay_secs);
 
+    let target_filter: Option<std::collections::HashSet<String>> = account_ids
+        .filter(|ids| !ids.is_empty())
+        .map(|ids| ids.into_iter().collect());
+
     crate::modules::logger::log_info(&format!(
-        "Starting batch refresh of all account quotas (sliding window: max {} concurrent, slot handoff delay {:.2}s)",
-        max_concurrent, slide_delay_secs
+        "Starting batch refresh of {} account quotas (sliding window: max {} concurrent, slot handoff delay {:.2}s)",
+        if target_filter.is_some() { "selected" } else { "all" },
+        max_concurrent,
+        slide_delay_secs
     ));
     let accounts = list_accounts()?;
 
     let filtered_accounts: Vec<_> = accounts
         .into_iter()
         .filter(|account| {
+            if let Some(ref wanted) = target_filter {
+                if !wanted.contains(&account.id) {
+                    return false;
+                }
+            }
             // [MOD] Now we allow refreshing disabled and proxy_disabled accounts
             // to support forced re-sync from UI.
             //
-            // 只跳过「验证封禁仍在生效期内」的账号。封禁过期后必须放行刷新 —— 刷新
-            // 正是判断"还封不封"的手段；跳过它会让 quota.is_forbidden 永远是 true：
-            // 403 把它置 true、只有刷新成功才会写回 false，而刷新又在这里被跳过，
-            // 形成环形依赖，账号再也回不来（issue #3630）。
-            if let Some(ref q) = account.quota {
-                if q.is_forbidden {
-                    let now = chrono::Utc::now().timestamp();
-                    // 统一走 is_validation_block_active 判定有效冷静期
-                    if account.is_validation_block_active(now) {
+            // 仅在全量模式下跳过「验证封禁仍在生效期内」的账号；用户显式勾选指定账号时允许手动重试。
+            if target_filter.is_none() {
+                if let Some(ref q) = account.quota {
+                    if q.is_forbidden {
+                        let now = chrono::Utc::now().timestamp();
+                        if account.is_validation_block_active(now) {
+                            crate::modules::logger::log_info(&format!(
+                                "  - Skipping {} (Forbidden, 验证封禁中)",
+                                account.email
+                            ));
+                            return false;
+                        }
                         crate::modules::logger::log_info(&format!(
-                            "  - Skipping {} (Forbidden, 验证封禁中)",
+                            "  - Retrying {} (Forbidden 但验证封禁已过期，重新探测)",
                             account.email
                         ));
-                        return false;
                     }
-                    crate::modules::logger::log_info(&format!(
-                        "  - Retrying {} (Forbidden 但验证封禁已过期，重新探测)",
-                        account.email
-                    ));
                 }
             }
             true
@@ -6746,6 +6787,11 @@ pub async fn refresh_all_quotas_logic() -> Result<RefreshStats, String> {
         .collect();
 
     let total = filtered_accounts.len();
+    if let Some(ref holder) = progress_holder {
+        let mut guard = holder.write().await;
+        guard.total = total;
+        guard.target_account_ids = filtered_accounts.iter().map(|a| a.id.clone()).collect();
+    }
 
     let mut success = 0;
     let mut failed = 0;
@@ -6797,10 +6843,22 @@ pub async fn refresh_all_quotas_logic() -> Result<RefreshStats, String> {
         match res {
             Ok(acc) => {
                 success += 1;
+                if let Some(ref holder) = progress_holder {
+                    let mut guard = holder.write().await;
+                    guard.completed = (guard.completed + 1).min(total);
+                    guard.success += 1;
+                    guard.current_account_email = Some(acc.email.clone());
+                }
                 updated_accounts.push(acc);
             }
             Err(msg) => {
                 failed += 1;
+                if let Some(ref holder) = progress_holder {
+                    let mut guard = holder.write().await;
+                    guard.completed = (guard.completed + 1).min(total);
+                    guard.failed += 1;
+                    guard.last_error = Some(msg.clone());
+                }
                 details.push(msg);
             }
         }
@@ -6843,6 +6901,93 @@ pub async fn refresh_all_quotas_logic() -> Result<RefreshStats, String> {
         failed,
         details,
     })
+}
+
+/// Starts a detached background refresh task (`tokio::spawn`) for all or selected Antigravity
+/// accounts so refreshing or closing the browser never cancels in-flight quota refreshes.
+pub async fn start_background_refresh_job(
+    account_ids: Option<Vec<String>>,
+    token_manager: Option<Arc<crate::proxy::TokenManager>>,
+) -> Result<AccountRefreshJobStatus, String> {
+    {
+        let current = ACCOUNT_REFRESH_JOB_STATUS.read().await;
+        if current.running {
+            return Ok(current.clone());
+        }
+    }
+
+    let lock_guard = match crate::modules::auto_refresh::try_acquire_refresh_lock() {
+        Some(guard) => guard,
+        None => {
+            return Err("已有后台配额刷新任务正在执行中，请稍候".to_string());
+        }
+    };
+
+    let all_accounts = list_accounts()?;
+    let target_filter: Option<std::collections::HashSet<String>> = account_ids
+        .as_ref()
+        .filter(|ids| !ids.is_empty())
+        .map(|ids| ids.iter().cloned().collect());
+    let initial_targets: Vec<String> = all_accounts
+        .iter()
+        .filter(|a| {
+            target_filter
+                .as_ref()
+                .map(|w| w.contains(&a.id))
+                .unwrap_or(true)
+        })
+        .map(|a| a.id.clone())
+        .collect();
+
+    if initial_targets.is_empty() {
+        drop(lock_guard);
+        return Ok(AccountRefreshJobStatus::default());
+    }
+
+    let initial = AccountRefreshJobStatus {
+        running: true,
+        total: initial_targets.len(),
+        completed: 0,
+        success: 0,
+        failed: 0,
+        current_account_email: None,
+        target_account_ids: initial_targets,
+        started_at: Some(chrono::Utc::now().timestamp()),
+        finished_at: None,
+        last_error: None,
+    };
+
+    {
+        let mut guard = ACCOUNT_REFRESH_JOB_STATUS.write().await;
+        if guard.running {
+            drop(lock_guard);
+            return Ok(guard.clone());
+        }
+        *guard = initial.clone();
+    }
+
+    let status_holder = ACCOUNT_REFRESH_JOB_STATUS.clone();
+    tokio::spawn(async move {
+        let _lock = lock_guard;
+        let result =
+            refresh_quotas_filtered_with_progress(account_ids, Some(status_holder.clone())).await;
+
+        crate::modules::auto_refresh::record_refresh_timestamp(chrono::Utc::now().timestamp());
+        if let Some(tm) = token_manager {
+            let _ = tm.reload_all_accounts().await;
+        }
+        crate::modules::log_bridge::emit_accounts_refreshed();
+
+        let mut guard = status_holder.write().await;
+        guard.running = false;
+        guard.current_account_email = None;
+        guard.finished_at = Some(chrono::Utc::now().timestamp());
+        if let Err(e) = result {
+            guard.last_error = Some(e);
+        }
+    });
+
+    Ok(initial)
 }
 
 /// Check and trigger warmup for models that have recovered to 100%

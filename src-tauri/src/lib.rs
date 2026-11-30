@@ -926,6 +926,8 @@ pub fn run() {
             // Quota commands
             commands::fetch_account_quota,
             commands::refresh_all_quotas,
+            commands::start_account_refresh_job,
+            commands::get_account_refresh_job_status,
             // Config commands
             commands::load_config,
             commands::get_config,
@@ -1113,6 +1115,17 @@ pub fn run() {
             commands::user_token::get_user_token_stats,
             commands::user_token::get_user_tokens_ranking,
             commands::query_transit_info,
+            // AI Studio commands
+            commands::aistudio::list_aistudio_accounts,
+            commands::aistudio::add_aistudio_account,
+            commands::aistudio::import_aistudio_accounts,
+            commands::aistudio::probe_aistudio_account,
+            commands::aistudio::probe_all_aistudio_accounts,
+            commands::aistudio::start_aistudio_probe_job,
+            commands::aistudio::get_aistudio_probe_status,
+            commands::aistudio::toggle_aistudio_account,
+            commands::aistudio::delete_aistudio_account,
+            commands::aistudio::delete_aistudio_accounts,
             // Patch commands
             commands::patch_agy_binary,
             commands::list_claude_installations,

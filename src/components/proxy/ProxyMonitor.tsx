@@ -437,6 +437,14 @@ const LogTable: React.FC<LogTableProps> = ({
                                                     {protocolLower === 'openai' ? 'OpenAI' : protocolLower === 'anthropic' ? 'Claude' : protocolLower === 'gemini' ? 'Gemini' : protocolLower === 'ban_probe' ? t('monitor.protocols.ban_probe', 'Ban Probe') : protocolLower === 'warmup' ? t('monitor.protocols.warmup', 'Warmup') : log.protocol}
                                                 </span>
                                             ) : null}
+                                            {log.id && (
+                                                <span
+                                                    className="px-1.5 py-0.2 rounded text-[10px] font-mono text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-base-200 border border-gray-200/70 dark:border-base-300"
+                                                    title={`${t('monitor.details.request_id', '请求 ID')}: ${log.id}`}
+                                                >
+                                                    #{log.id.slice(0, 8)}
+                                                </span>
+                                            )}
                                         </div>
                                         {/* URL Path */}
                                         <div 
@@ -1109,7 +1117,7 @@ export const ProxyMonitor: React.FC<ProxyMonitorProps> = ({ className }) => {
                         <input
                             ref={globalFilterInputRef}
                             type="text"
-                            placeholder={t('monitor.filters.placeholder')}
+                            placeholder={t('monitor.filters.placeholder_with_id', '搜索模型 (gemini, claude)、路径、状态码、账号、请求 ID 或会话 ID...')}
                             className="input input-sm input-bordered w-full pl-9 text-xs bg-white dark:bg-base-200 border-gray-300 dark:border-base-300 text-gray-900 dark:text-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500/30"
                             value={filter}
                             onChange={(e) => setFilter(e.target.value)}

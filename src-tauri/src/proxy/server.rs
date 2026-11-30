@@ -778,6 +778,14 @@ impl AxumServer {
             .route("/accounts/current", get(admin_get_current_account))
             .route("/accounts/switch", post(admin_switch_account))
             .route("/accounts/refresh", post(admin_refresh_all_quotas))
+            .route(
+                "/accounts/refresh/start",
+                post(admin_start_account_refresh_job),
+            )
+            .route(
+                "/accounts/refresh/status",
+                get(admin_get_account_refresh_job_status),
+            )
             .route("/accounts/:accountId", delete(admin_delete_account))
             .route(
                 "/accounts/:accountId/release-qos",
@@ -816,6 +824,42 @@ impl AxumServer {
             .route("/accounts/import/db", post(admin_import_from_db))
             .route("/accounts/import/db-custom", post(admin_import_custom_db))
             .route("/accounts/sync/db", post(admin_sync_account_from_db))
+            .route(
+                "/aistudio/accounts",
+                get(admin_list_aistudio_accounts).post(admin_add_aistudio_account),
+            )
+            .route(
+                "/aistudio/accounts/import",
+                post(admin_import_aistudio_accounts),
+            )
+            .route(
+                "/aistudio/accounts/probe",
+                post(admin_probe_all_aistudio_accounts),
+            )
+            .route(
+                "/aistudio/accounts/probe/start",
+                post(admin_start_aistudio_probe_job),
+            )
+            .route(
+                "/aistudio/accounts/probe/status",
+                get(admin_get_aistudio_probe_status),
+            )
+            .route(
+                "/aistudio/accounts/bulk-delete",
+                post(admin_delete_aistudio_accounts),
+            )
+            .route(
+                "/aistudio/accounts/:accountId",
+                delete(admin_delete_aistudio_account),
+            )
+            .route(
+                "/aistudio/accounts/:accountId/probe",
+                post(admin_probe_aistudio_account),
+            )
+            .route(
+                "/aistudio/accounts/:accountId/toggle",
+                post(admin_toggle_aistudio_account),
+            )
             .route("/stats/summary", get(admin_get_token_stats_summary))
             .route("/stats/hourly", get(admin_get_token_stats_hourly))
             .route("/stats/daily", get(admin_get_token_stats_daily))
@@ -1175,9 +1219,44 @@ impl AxumServer {
             if let Some(path_buf) = dist_path {
                 let path_str = path_buf.to_string_lossy().to_string();
                 tracing::info!("正在托管静态资源: {}", path_str);
-                app.fallback_service(tower_http::services::ServeDir::new(&path_buf).fallback(
+                let assets_dir = path_buf.join("assets");
+                let spa_service = tower_http::services::ServeDir::new(&path_buf).fallback(
                     tower_http::services::ServeFile::new(path_buf.join("index.html")),
-                ))
+                );
+                let app = if assets_dir.is_dir() {
+                    app.nest_service("/assets", tower_http::services::ServeDir::new(assets_dir))
+                } else {
+                    app
+                };
+                app.fallback_service(spa_service)
+                    .layer(axum::middleware::from_fn(
+                        |req: axum::extract::Request, next: axum::middleware::Next| async move {
+                            let mut resp = next.run(req).await;
+                            let is_html = resp
+                                .headers()
+                                .get(axum::http::header::CONTENT_TYPE)
+                                .and_then(|v| v.to_str().ok())
+                                .map(|ct| ct.starts_with("text/html"))
+                                .unwrap_or(false);
+                            if is_html {
+                                resp.headers_mut().insert(
+                                    axum::http::header::CACHE_CONTROL,
+                                    axum::http::HeaderValue::from_static(
+                                        "no-cache, no-store, must-revalidate",
+                                    ),
+                                );
+                                resp.headers_mut().insert(
+                                    axum::http::header::PRAGMA,
+                                    axum::http::HeaderValue::from_static("no-cache"),
+                                );
+                                resp.headers_mut().insert(
+                                    axum::http::header::EXPIRES,
+                                    axum::http::HeaderValue::from_static("0"),
+                                );
+                            }
+                            resp
+                        },
+                    ))
             } else {
                 tracing::warn!("未找到前端静态资源目录 (dist)，Web 仪表盘静态托管未激活");
                 app
@@ -1841,6 +1920,12 @@ async fn admin_switch_account(
     }
 }
 
+#[derive(Deserialize, Default)]
+struct AdminStartAccountRefreshRequest {
+    #[serde(default, alias = "accountIds")]
+    account_ids: Option<Vec<String>>,
+}
+
 async fn admin_refresh_all_quotas() -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)>
 {
     logger::log_info("[API] Starting refresh of all account quotas");
@@ -1852,6 +1937,21 @@ async fn admin_refresh_all_quotas() -> Result<impl IntoResponse, (StatusCode, Js
     })?;
 
     Ok(Json(stats))
+}
+
+async fn admin_start_account_refresh_job(
+    State(state): State<AppState>,
+    payload: Option<Json<AdminStartAccountRefreshRequest>>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    let ids = payload.and_then(|p| p.0.account_ids);
+    account::start_background_refresh_job(ids, Some(state.token_manager.clone()))
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::CONFLICT, Json(ErrorResponse { error: e })))
+}
+
+async fn admin_get_account_refresh_job_status() -> impl IntoResponse {
+    Json(account::get_account_refresh_job_status().await)
 }
 
 // --- OAuth Handlers ---
@@ -2798,6 +2898,27 @@ async fn admin_test_model(
     State(state): State<AppState>,
     Json(payload): Json<AdminTestModelRequest>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    if let Some(acc_id) = payload
+        .target_account_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    {
+        if acc_id.starts_with("ais_") {
+            return crate::modules::aistudio::test_model_as_warmup_response(acc_id, &payload.model)
+                .await
+                .map(Json)
+                .map_err(|e| {
+                    let status = if e.contains("not found") {
+                        StatusCode::NOT_FOUND
+                    } else {
+                        StatusCode::INTERNAL_SERVER_ERROR
+                    };
+                    (status, Json(ErrorResponse { error: e }))
+                });
+        }
+    }
+
     let port = state.port;
     let accounts = crate::modules::account::list_accounts().unwrap_or_default();
 
@@ -5630,6 +5751,158 @@ async fn admin_get_droid_config_content(
                 Json(ErrorResponse { error: e }),
             )
         })
+}
+
+fn map_aistudio_err(error: String) -> (StatusCode, Json<ErrorResponse>) {
+    let status = if error.contains("not found") {
+        StatusCode::NOT_FOUND
+    } else if error.contains("不能为空") {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::INTERNAL_SERVER_ERROR
+    };
+    (status, Json(ErrorResponse { error }))
+}
+
+#[derive(Deserialize)]
+struct AdminAddAiStudioAccountRequest {
+    #[serde(alias = "apiKey", alias = "key")]
+    api_key: String,
+    #[serde(default)]
+    email: Option<String>,
+    #[serde(default, alias = "projectId")]
+    project_id: Option<String>,
+    #[serde(default)]
+    note: Option<String>,
+    #[serde(default, alias = "autoProbe")]
+    auto_probe: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct AdminImportAiStudioAccountsRequest {
+    entries: Vec<crate::modules::aistudio::AiStudioImportEntry>,
+    #[serde(default, alias = "autoProbe")]
+    auto_probe: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct AdminToggleAiStudioAccountRequest {
+    #[serde(default)]
+    enabled: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct AdminDeleteAiStudioAccountsRequest {
+    #[serde(alias = "accountIds")]
+    account_ids: Vec<String>,
+}
+
+async fn admin_list_aistudio_accounts(
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    tokio::task::spawn_blocking(crate::modules::aistudio::load_aistudio_accounts)
+        .await
+        .unwrap_or_else(|_| Err("Task panicked".to_string()))
+        .map(Json)
+        .map_err(map_aistudio_err)
+}
+
+async fn admin_add_aistudio_account(
+    Json(payload): Json<AdminAddAiStudioAccountRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    crate::commands::aistudio::add_aistudio_account(
+        payload.api_key,
+        payload.email,
+        payload.project_id,
+        payload.note,
+        payload.auto_probe,
+    )
+    .await
+    .map(Json)
+    .map_err(map_aistudio_err)
+}
+
+async fn admin_import_aistudio_accounts(
+    Json(payload): Json<AdminImportAiStudioAccountsRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    crate::commands::aistudio::import_aistudio_accounts(payload.entries, payload.auto_probe)
+        .await
+        .map(Json)
+        .map_err(map_aistudio_err)
+}
+
+async fn admin_probe_aistudio_account(
+    Path(account_id): Path<String>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    crate::modules::aistudio::probe_aistudio_account(&account_id)
+        .await
+        .map(Json)
+        .map_err(map_aistudio_err)
+}
+
+#[derive(Deserialize, Default)]
+struct AdminStartAiStudioProbeRequest {
+    #[serde(default, alias = "accountIds")]
+    account_ids: Option<Vec<String>>,
+}
+
+async fn admin_probe_all_aistudio_accounts(
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    crate::modules::aistudio::probe_all_aistudio_accounts()
+        .await
+        .map(Json)
+        .map_err(map_aistudio_err)
+}
+
+async fn admin_start_aistudio_probe_job(
+    payload: Option<Json<AdminStartAiStudioProbeRequest>>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    let ids = payload.and_then(|p| p.0.account_ids);
+    crate::modules::aistudio::start_background_probe_job(ids)
+        .await
+        .map(Json)
+        .map_err(map_aistudio_err)
+}
+
+async fn admin_get_aistudio_probe_status() -> impl IntoResponse {
+    Json(crate::modules::aistudio::get_aistudio_probe_status().await)
+}
+
+async fn admin_toggle_aistudio_account(
+    Path(account_id): Path<String>,
+    payload: Option<Json<AdminToggleAiStudioAccountRequest>>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    let enabled = payload.and_then(|p| p.0.enabled);
+    tokio::task::spawn_blocking(move || {
+        crate::modules::aistudio::toggle_aistudio_account(&account_id, enabled)
+    })
+    .await
+    .unwrap_or_else(|_| Err("Task panicked".to_string()))
+    .map(Json)
+    .map_err(map_aistudio_err)
+}
+
+async fn admin_delete_aistudio_account(
+    Path(account_id): Path<String>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    tokio::task::spawn_blocking(move || {
+        crate::modules::aistudio::delete_aistudio_accounts(&[account_id])
+    })
+    .await
+    .unwrap_or_else(|_| Err("Task panicked".to_string()))
+    .map(|deleted| Json(serde_json::json!({ "deleted": deleted })))
+    .map_err(map_aistudio_err)
+}
+
+async fn admin_delete_aistudio_accounts(
+    Json(payload): Json<AdminDeleteAiStudioAccountsRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    tokio::task::spawn_blocking(move || {
+        crate::modules::aistudio::delete_aistudio_accounts(&payload.account_ids)
+    })
+    .await
+    .unwrap_or_else(|_| Err("Task panicked".to_string()))
+    .map(|deleted| Json(serde_json::json!({ "deleted": deleted })))
+    .map_err(map_aistudio_err)
 }
 
 #[cfg(test)]

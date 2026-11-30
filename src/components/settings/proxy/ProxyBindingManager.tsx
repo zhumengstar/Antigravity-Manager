@@ -6,6 +6,8 @@ import { request } from '../../../utils/request';
 import { showToast } from '../../common/ToastContainer';
 import { useAccountStore } from '../../../stores/useAccountStore';
 import { ProxyEntry } from '../../../types/config';
+import { listAiStudioAccounts } from '../../../services/aistudioService';
+import type { AiStudioAccount } from '../../../types/aistudio';
 
 interface ProxyBindingManagerProps {
     isOpen: boolean;
@@ -16,6 +18,7 @@ interface ProxyBindingManagerProps {
 export default function ProxyBindingManager({ isOpen, onClose, proxies }: ProxyBindingManagerProps) {
     const { t } = useTranslation();
     const { accounts, fetchAccounts } = useAccountStore();
+    const [aiStudioAccounts, setAiStudioAccounts] = useState<AiStudioAccount[]>([]);
     const [bindings, setBindings] = useState<Record<string, string>>({});
     const [isLoading, setIsLoading] = useState(false);
     const [isSaving, setIsSaving] = useState<string | null>(null);
@@ -32,8 +35,12 @@ export default function ProxyBindingManager({ isOpen, onClose, proxies }: ProxyB
     const refreshData = async () => {
         setIsLoading(true);
         try {
-            await fetchAccounts();
-            const currentBindings = await request<Record<string, string>>('get_all_account_bindings');
+            const [, aisList, currentBindings] = await Promise.all([
+                fetchAccounts(),
+                listAiStudioAccounts().catch(() => [] as AiStudioAccount[]),
+                request<Record<string, string>>('get_all_account_bindings'),
+            ]);
+            setAiStudioAccounts(aisList);
             setBindings(currentBindings || {});
         } catch (error) {
             console.error('Failed to load bindings:', error);
@@ -149,9 +156,61 @@ export default function ProxyBindingManager({ isOpen, onClose, proxies }: ProxyB
                                 );
                             })}
 
-                            {accounts.length === 0 && (
+                            {accounts.length === 0 && aiStudioAccounts.length === 0 && (
                                 <div className="text-center py-8 text-gray-500 dark:text-gray-400">
                                     {t('settings.account.no_accounts', 'No accounts found')}
+                                </div>
+                            )}
+
+                            {aiStudioAccounts.length > 0 && (
+                                <div className="pt-3 mt-2 border-t border-gray-200 dark:border-gray-700 space-y-2.5">
+                                    <div className="px-3 text-xs font-semibold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider">
+                                        AI Studio 凭证 ({aiStudioAccounts.length})
+                                    </div>
+                                    {aiStudioAccounts.map(acc => {
+                                        const currentProxyId = bindings[acc.id] || '';
+                                        const label = acc.email || acc.key_preview;
+                                        return (
+                                            <div key={acc.id} className="grid grid-cols-12 gap-4 items-center p-3 bg-indigo-50/40 dark:bg-indigo-950/20 rounded-lg border border-indigo-200/60 dark:border-indigo-800/40 transition-colors">
+                                                <div className="col-span-5 min-w-0">
+                                                    <div className="truncate font-medium text-gray-900 dark:text-gray-200" title={label}>
+                                                        {label}
+                                                    </div>
+                                                    <div className="text-[11px] font-mono text-gray-400 truncate">
+                                                        {acc.key_preview}
+                                                    </div>
+                                                </div>
+                                                <div className="col-span-7 relative">
+                                                    <select
+                                                        value={currentProxyId}
+                                                        onChange={(e) => handleBind(acc.id, e.target.value)}
+                                                        disabled={isSaving === acc.id}
+                                                        className={`w-full appearance-none pl-3 pr-8 py-2 border rounded-md text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white transition-colors
+                                                            ${bindings[acc.id]
+                                                                ? 'border-blue-300 dark:border-blue-700 ring-1 ring-blue-100 dark:ring-blue-900/20'
+                                                                : 'border-gray-300 dark:border-gray-600'
+                                                            }`}
+                                                    >
+                                                        <option value="">{t('settings.proxy_pool.binding.default_strategy', 'Default (Follow Strategy)')}</option>
+                                                        <optgroup label={t('settings.proxy_pool.proxies', 'Proxies')}>
+                                                            {availableProxies.map(proxy => (
+                                                                <option key={proxy.id} value={proxy.id}>
+                                                                    {proxy.name || proxy.url}
+                                                                </option>
+                                                            ))}
+                                                        </optgroup>
+                                                    </select>
+                                                    <div className="absolute inset-y-0 right-0 flex items-center pr-2 pointer-events-none text-gray-500">
+                                                        {isSaving === acc.id ? (
+                                                            <div className="animate-spin h-4 w-4 border-2 border-gray-500 border-t-transparent rounded-full" />
+                                                        ) : (
+                                                            bindings[acc.id] ? <Link2 size={16} className="text-blue-500" /> : <Unlink size={16} className="opacity-50" />
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
                                 </div>
                             )}
                         </div>

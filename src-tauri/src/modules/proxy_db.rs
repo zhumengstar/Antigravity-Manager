@@ -3425,26 +3425,38 @@ pub fn get_logs_count() -> Result<u64, String> {
 /// Get count of logs matching search filter
 /// filter: search text to match in url, method, model, or status
 /// errors_only: if true, only count logs with status < 200 or >= 400
+fn log_search_clause(param_idx: usize) -> String {
+    format!(
+        "(id LIKE ?{p} OR url LIKE ?{p} OR method LIKE ?{p} OR model LIKE ?{p} OR mapped_model LIKE ?{p} OR upstream_model LIKE ?{p} OR CAST(status AS TEXT) LIKE ?{p} OR account_email LIKE ?{p} OR client_ip LIKE ?{p} OR session_id LIKE ?{p} OR request_headers LIKE ?{p} OR response_headers LIKE ?{p})",
+        p = param_idx
+    )
+}
+
 pub fn get_logs_count_filtered(filter: &str, errors_only: bool) -> Result<u64, String> {
     let conn = connect_db()?;
 
     let filter_pattern = format!("%{}%", filter);
 
-    let sql = if errors_only {
-        "SELECT COUNT(*) FROM request_logs WHERE (status < 200 OR status >= 400)"
+    let sql = if errors_only && filter.is_empty() {
+        "SELECT COUNT(*) FROM request_logs WHERE (status < 200 OR status >= 400)".to_string()
+    } else if errors_only {
+        format!(
+            "SELECT COUNT(*) FROM request_logs WHERE (status < 200 OR status >= 400) AND {}",
+            log_search_clause(1)
+        )
     } else if filter.is_empty() {
-        "SELECT COUNT(*) FROM request_logs"
+        "SELECT COUNT(*) FROM request_logs".to_string()
     } else {
-        "SELECT COUNT(*) FROM request_logs WHERE
-            (url LIKE ?1 OR method LIKE ?1 OR model LIKE ?1 OR CAST(status AS TEXT) LIKE ?1 OR account_email LIKE ?1)"
+        format!(
+            "SELECT COUNT(*) FROM request_logs WHERE {}",
+            log_search_clause(1)
+        )
     };
 
-    let count: u64 = if filter.is_empty() && !errors_only {
-        conn.query_row(sql, [], |row| row.get(0))
-    } else if errors_only {
-        conn.query_row(sql, [], |row| row.get(0))
+    let count: u64 = if filter.is_empty() {
+        conn.query_row(&sql, [], |row| row.get(0))
     } else {
-        conn.query_row(sql, [&filter_pattern], |row| row.get(0))
+        conn.query_row(&sql, [&filter_pattern], |row| row.get(0))
     }
     .map_err(|e| e.to_string())?;
 
@@ -3452,7 +3464,7 @@ pub fn get_logs_count_filtered(filter: &str, errors_only: bool) -> Result<u64, S
 }
 
 /// Get logs with search filter and pagination
-/// filter: search text to match in url, method, model, or status
+/// filter: search text to match in id, url, method, model, mapped_model, upstream_model, status, account_email, client_ip, session_id, request_headers, or response_headers
 /// errors_only: if true, only return logs with status < 200 or >= 400
 pub fn get_logs_filtered(
     filter: &str,
@@ -3464,7 +3476,7 @@ pub fn get_logs_filtered(
 
     let filter_pattern = format!("%{}%", filter);
 
-    let sql = if errors_only {
+    let sql = if errors_only && filter.is_empty() {
         "SELECT id, timestamp, method, url, status, duration, model, substr(error, 1, 1024),
                 NULL as request_body, NULL as upstream_request_body, NULL as response_body,
                 input_tokens, output_tokens, cached_tokens, reasoning_tokens, account_email, mapped_model, protocol, client_ip, username,
@@ -3474,6 +3486,20 @@ pub fn get_logs_filtered(
          WHERE (status < 200 OR status >= 400)
          ORDER BY timestamp DESC
          LIMIT ?1 OFFSET ?2"
+            .to_string()
+    } else if errors_only {
+        format!(
+            "SELECT id, timestamp, method, url, status, duration, model, substr(error, 1, 1024),
+                NULL as request_body, NULL as upstream_request_body, NULL as response_body,
+                input_tokens, output_tokens, cached_tokens, reasoning_tokens, account_email, mapped_model, protocol, client_ip, username,
+                NULL as request_headers, NULL as upstream_request_headers, response_headers,
+                session_id, upstream_model
+         FROM request_logs
+         WHERE (status < 200 OR status >= 400) AND {}
+         ORDER BY timestamp DESC
+         LIMIT ?1 OFFSET ?2",
+            log_search_clause(3)
+        )
     } else if filter.is_empty() {
         "SELECT id, timestamp, method, url, status, duration, model, substr(error, 1, 1024),
                 NULL as request_body, NULL as upstream_request_body, NULL as response_body,
@@ -3483,32 +3509,30 @@ pub fn get_logs_filtered(
          FROM request_logs
          ORDER BY timestamp DESC
          LIMIT ?1 OFFSET ?2"
+            .to_string()
     } else {
-        "SELECT id, timestamp, method, url, status, duration, model, substr(error, 1, 1024),
+        format!(
+            "SELECT id, timestamp, method, url, status, duration, model, substr(error, 1, 1024),
                 NULL as request_body, NULL as upstream_request_body, NULL as response_body,
                 input_tokens, output_tokens, cached_tokens, reasoning_tokens, account_email, mapped_model, protocol, client_ip, username,
                 NULL as request_headers, NULL as upstream_request_headers, response_headers,
                 session_id, upstream_model
          FROM request_logs
-         WHERE (url LIKE ?3 OR method LIKE ?3 OR model LIKE ?3 OR CAST(status AS TEXT) LIKE ?3 OR account_email LIKE ?3 OR client_ip LIKE ?3 OR session_id LIKE ?3)
+         WHERE {}
          ORDER BY timestamp DESC
-         LIMIT ?1 OFFSET ?2"
+         LIMIT ?1 OFFSET ?2",
+            log_search_clause(3)
+        )
     };
 
-    let logs: Vec<ProxyRequestLog> = if filter.is_empty() && !errors_only {
-        let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
-        let logs_iter = stmt
-            .query_map([limit, offset], map_request_log_row)
-            .map_err(|e| e.to_string())?;
-        logs_iter.filter_map(|r| r.ok()).collect()
-    } else if errors_only {
-        let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let logs: Vec<ProxyRequestLog> = if filter.is_empty() {
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
         let logs_iter = stmt
             .query_map([limit, offset], map_request_log_row)
             .map_err(|e| e.to_string())?;
         logs_iter.filter_map(|r| r.ok()).collect()
     } else {
-        let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
         let logs_iter = stmt
             .query_map(
                 rusqlite::params![limit, offset, filter_pattern],
@@ -3619,4 +3643,59 @@ pub fn get_token_usage_by_ip(limit: usize, hours: i64) -> Result<Vec<IpTokenStat
     }
 
     Ok(stats)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proxy::monitor::prompt_log_tests::TestDataDir;
+
+    #[test]
+    fn test_get_logs_filtered_matches_ids_and_headers() {
+        let _dir = TestDataDir::new();
+        let mut log1 = crate::proxy::monitor::prompt_log_tests::sample_log("uuid-log-1001", 10);
+        log1.model = Some("gemini-3.8-flash".to_string());
+        log1.mapped_model = Some("gemini-3.8-flash-high".to_string());
+        log1.account_email = Some("alpha@example.com".to_string());
+        log1.session_id = Some("sess-trace-abc".to_string());
+        log1.request_headers = Some(r#"{"x-request-id":"upstream-req-999"}"#.to_string());
+        log1.response_headers = Some(
+            r#"{"x-request-id":"upstream-req-999","x-antigravity-request-id":"uuid-log-1001"}"#
+                .to_string(),
+        );
+        save_log(log1).expect("save log1");
+
+        let mut log2 = crate::proxy::monitor::prompt_log_tests::sample_log("uuid-log-2002", 10);
+        log2.status = 200;
+        log2.model = Some("claude-sonnet-4-6".to_string());
+        log2.account_email = Some("beta@example.com".to_string());
+        save_log(log2).expect("save log2");
+
+        // Search by primary key UUID
+        assert_eq!(get_logs_count_filtered("uuid-log-1001", false).unwrap(), 1);
+        assert_eq!(
+            get_logs_filtered("uuid-log-1001", false, 20, 0).unwrap()[0].id,
+            "uuid-log-1001"
+        );
+
+        // Search by upstream X-Request-Id in request/response headers
+        assert_eq!(
+            get_logs_count_filtered("upstream-req-999", false).unwrap(),
+            1
+        );
+        assert_eq!(
+            get_logs_filtered("upstream-req-999", false, 20, 0).unwrap()[0].id,
+            "uuid-log-1001"
+        );
+
+        // Search by session_id also matches count + rows
+        assert_eq!(get_logs_count_filtered("sess-trace-abc", false).unwrap(), 1);
+
+        // Combining errors_only with filter works consistently
+        assert_eq!(
+            get_logs_count_filtered("upstream-req-999", true).unwrap(),
+            1
+        );
+        assert_eq!(get_logs_count_filtered("uuid-log-2002", true).unwrap(), 0);
+    }
 }

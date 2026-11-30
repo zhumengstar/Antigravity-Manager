@@ -15,6 +15,8 @@ const COMMAND_MAPPING: Record<string, { url: string; method: 'GET' | 'POST' | 'D
   'fetch_account_quota': { url: '/api/accounts/:accountId/quota', method: 'GET' },
   'refresh_account_quota': { url: '/api/accounts/:accountId/quota', method: 'GET' },
   'refresh_all_quotas': { url: '/api/accounts/refresh', method: 'POST' },
+  'start_account_refresh_job': { url: '/api/accounts/refresh/start', method: 'POST' },
+  'get_account_refresh_job_status': { url: '/api/accounts/refresh/status', method: 'GET' },
   'reorder_accounts': { url: '/api/accounts/reorder', method: 'POST' },
   'toggle_proxy_status': { url: '/api/accounts/:accountId/toggle-proxy', method: 'POST' },
   'clear_account_forbidden': { url: '/api/accounts/:accountId/clear-forbidden', method: 'POST' },
@@ -213,6 +215,18 @@ const COMMAND_MAPPING: Record<string, { url: string; method: 'GET' | 'POST' | 'D
   'bind_account_proxy': { url: '/api/proxy/pool/bind', method: 'POST' },
   'unbind_account_proxy': { url: '/api/proxy/pool/unbind', method: 'POST' },
   'get_account_proxy_binding': { url: '/api/proxy/pool/binding/:accountId', method: 'GET' },
+
+  // AI Studio Accounts
+  'list_aistudio_accounts': { url: '/api/aistudio/accounts', method: 'GET' },
+  'add_aistudio_account': { url: '/api/aistudio/accounts', method: 'POST' },
+  'import_aistudio_accounts': { url: '/api/aistudio/accounts/import', method: 'POST' },
+  'probe_aistudio_account': { url: '/api/aistudio/accounts/:accountId/probe', method: 'POST' },
+  'probe_all_aistudio_accounts': { url: '/api/aistudio/accounts/probe', method: 'POST' },
+  'start_aistudio_probe_job': { url: '/api/aistudio/accounts/probe/start', method: 'POST' },
+  'get_aistudio_probe_status': { url: '/api/aistudio/accounts/probe/status', method: 'GET' },
+  'toggle_aistudio_account': { url: '/api/aistudio/accounts/:accountId/toggle', method: 'POST' },
+  'delete_aistudio_account': { url: '/api/aistudio/accounts/:accountId', method: 'DELETE' },
+  'delete_aistudio_accounts': { url: '/api/aistudio/accounts/bulk-delete', method: 'POST' },
 };
 
 export async function request<T>(cmd: string, args?: any): Promise<T> {

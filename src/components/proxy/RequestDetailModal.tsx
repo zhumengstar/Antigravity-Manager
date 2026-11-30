@@ -45,6 +45,7 @@ export interface ProxyRequestLog {
     cached_tokens?: number;
     account_email?: string;
     protocol?: string;
+    session_id?: string;
 }
 
 export interface EndpointAttemptInfo {
@@ -620,7 +621,32 @@ export const RequestDetailModal: React.FC<RequestDetailModalProps> = ({ log, onC
     const [exportSuccessMsg, setExportSuccessMsg] = useState<string | null>(null);
     const [showMetadata, setShowMetadata] = useState(true);
     const [copiedCard, setCopiedCard] = useState<'req' | 'upstream' | 'resp' | 'timing' | null>(null);
+    const [copiedTraceField, setCopiedTraceField] = useState<'reqId' | 'logId' | 'sessId' | null>(null);
     const exportMenuRef = useRef<HTMLDivElement>(null);
+
+    const traceIds = useMemo(() => {
+        if (!log) return { requestId: '', logId: '', sessionId: '' };
+        let respRequestId = '';
+        let respSessionId = '';
+        let reqHeaderId = '';
+        try {
+            if (log.response_headers) {
+                const rh = JSON.parse(log.response_headers) as Record<string, string>;
+                respRequestId = rh['x-oneapi-request-id'] || rh['X-Oneapi-Request-Id'] || rh['x-request-id'] || rh['X-Request-Id'] || rh['x-antigravity-request-id'] || '';
+                respSessionId = rh['x-session-id'] || rh['x-antigravity-session-id'] || '';
+            }
+        } catch {}
+        try {
+            if (log.request_headers) {
+                const qh = JSON.parse(log.request_headers) as Record<string, string>;
+                reqHeaderId = qh['x-request-id'] || qh['X-Request-Id'] || qh['x-oneapi-request-id'] || qh['request-id'] || '';
+            }
+        } catch {}
+        const requestId = respRequestId || reqHeaderId || log.id || '';
+        const logId = log.id || '';
+        const sessionId = log.session_id || respSessionId || '';
+        return { requestId, logId, sessionId };
+    }, [log?.id, log?.session_id, log?.request_headers, log?.response_headers]);
 
     useEffect(() => {
         const handleClickOutside = (e: MouseEvent) => {
@@ -824,6 +850,79 @@ export const RequestDetailModal: React.FC<RequestDetailModalProps> = ({ log, onC
                                     <span className="font-mono font-medium text-gray-900 dark:text-white truncate block text-xs" title={log.account_email || '-'}>{log.account_email || '-'}</span>
                                 </div>
                             </div>
+                            {(traceIds.requestId || traceIds.logId || traceIds.sessionId) && (
+                                <div className="mt-2.5 pt-2.5 border-t border-gray-100 dark:border-base-300 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[11px]">
+                                    {traceIds.requestId && (
+                                        <div className="flex items-center gap-1.5 min-w-0">
+                                            <span className="text-gray-500 dark:text-gray-400 uppercase font-bold text-[10px] tracking-wider whitespace-nowrap">
+                                                {t('monitor.details.request_id', '请求 ID')}
+                                            </span>
+                                            <code className="font-mono text-gray-800 dark:text-gray-200 bg-gray-100 dark:bg-base-300 px-1.5 py-0.5 rounded select-all truncate max-w-[320px]" title={traceIds.requestId}>
+                                                {traceIds.requestId}
+                                            </code>
+                                            <button
+                                                type="button"
+                                                onClick={async () => {
+                                                    if (await copyToClipboard(traceIds.requestId)) {
+                                                        setCopiedTraceField('reqId');
+                                                        setTimeout(() => setCopiedTraceField(null), 1500);
+                                                    }
+                                                }}
+                                                className="p-0.5 text-gray-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
+                                                title={t('common.copy', '复制')}
+                                            >
+                                                {copiedTraceField === 'reqId' ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
+                                            </button>
+                                        </div>
+                                    )}
+                                    {traceIds.logId && traceIds.logId !== traceIds.requestId && (
+                                        <div className="flex items-center gap-1.5 min-w-0">
+                                            <span className="text-gray-500 dark:text-gray-400 uppercase font-bold text-[10px] tracking-wider whitespace-nowrap">
+                                                {t('monitor.details.log_id', '日志 ID')}
+                                            </span>
+                                            <code className="font-mono text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-base-300 px-1.5 py-0.5 rounded select-all truncate max-w-[300px]" title={traceIds.logId}>
+                                                {traceIds.logId}
+                                            </code>
+                                            <button
+                                                type="button"
+                                                onClick={async () => {
+                                                    if (await copyToClipboard(traceIds.logId)) {
+                                                        setCopiedTraceField('logId');
+                                                        setTimeout(() => setCopiedTraceField(null), 1500);
+                                                    }
+                                                }}
+                                                className="p-0.5 text-gray-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
+                                                title={t('common.copy', '复制')}
+                                            >
+                                                {copiedTraceField === 'logId' ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
+                                            </button>
+                                        </div>
+                                    )}
+                                    {traceIds.sessionId && (
+                                        <div className="flex items-center gap-1.5 min-w-0">
+                                            <span className="text-gray-500 dark:text-gray-400 uppercase font-bold text-[10px] tracking-wider whitespace-nowrap">
+                                                {t('monitor.details.session_id', '会话 ID')}
+                                            </span>
+                                            <code className="font-mono text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-base-300 px-1.5 py-0.5 rounded select-all truncate max-w-[240px]" title={traceIds.sessionId}>
+                                                {traceIds.sessionId}
+                                            </code>
+                                            <button
+                                                type="button"
+                                                onClick={async () => {
+                                                    if (await copyToClipboard(traceIds.sessionId)) {
+                                                        setCopiedTraceField('sessId');
+                                                        setTimeout(() => setCopiedTraceField(null), 1500);
+                                                    }
+                                                }}
+                                                className="p-0.5 text-gray-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
+                                                title={t('common.copy', '复制')}
+                                            >
+                                                {copiedTraceField === 'sessId' ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                         </div>
                     )}
 

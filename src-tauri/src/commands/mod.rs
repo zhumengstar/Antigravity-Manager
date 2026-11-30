@@ -16,6 +16,8 @@ pub mod security;
 pub mod proxy_pool;
 // 导出 user_token 命令
 pub mod user_token;
+// 导出 aistudio 命令
+pub mod aistudio;
 // 导出 patch 命令
 pub mod patch;
 pub use patch::*;
@@ -396,7 +398,7 @@ pub async fn fetch_account_quota(
     Ok(quota)
 }
 
-pub use modules::account::RefreshStats;
+pub use modules::account::{AccountRefreshJobStatus, RefreshStats};
 
 /// 刷新所有账号配额 (内部实现)
 pub async fn refresh_all_quotas_internal(
@@ -443,6 +445,20 @@ pub async fn refresh_all_quotas(
         }
     };
     refresh_all_quotas_internal(&proxy_state, Some(app_handle)).await
+}
+
+/// 启动后台独立配额刷新任务（防重入，脱离前端生命周期）
+#[tauri::command]
+pub async fn start_account_refresh_job(
+    account_ids: Option<Vec<String>>,
+) -> Result<AccountRefreshJobStatus, String> {
+    modules::account::start_background_refresh_job(account_ids, None).await
+}
+
+/// 查询 Antigravity 后台配额刷新任务进度
+#[tauri::command]
+pub async fn get_account_refresh_job_status() -> Result<AccountRefreshJobStatus, String> {
+    Ok(modules::account::get_account_refresh_job_status().await)
 }
 /// 获取设备指纹（当前 storage.json + 账号绑定）
 #[tauri::command]

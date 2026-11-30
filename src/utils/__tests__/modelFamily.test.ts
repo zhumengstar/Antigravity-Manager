@@ -3,6 +3,7 @@
  * Run: npx tsx src/utils/__tests__/modelFamily.test.ts
  */
 import {
+    DEFAULT_MODEL_PRICING,
     getModelFamilyId,
     getTierLabel,
     groupModelTokenStatsByFamily,
@@ -213,6 +214,43 @@ async function runTests() {
         assertEqual(row1.period, '11:00');
         assertEqual(row1['gemini-3.8-flash'], 300); // 200 + 100
         assertEqual(row1['claude-opus-5-5'], 600);
+    });
+
+    await test('6. Resolves New API aligned prices across all Antigravity project models', () => {
+        // Gemini 4
+        assertEqual(resolvePricingRule('gemini-4-neon-high', DEFAULT_MODEL_PRICING).input, 3.00);
+        assertEqual(resolvePricingRule('gemini-4-neon-high', DEFAULT_MODEL_PRICING).output, 15.00);
+        assertEqual(resolvePricingRule('gemini-4-neon-high', DEFAULT_MODEL_PRICING).cached, 0.15);
+        assertEqual(resolvePricingRule('gemini-4-argon-medium', DEFAULT_MODEL_PRICING).input, 2.00);
+        assertEqual(resolvePricingRule('gemini-4-argon-medium', DEFAULT_MODEL_PRICING).output, 10.00);
+        assertEqual(resolvePricingRule('gemini-4-argon-medium', DEFAULT_MODEL_PRICING).cached, 0.10);
+        assertEqual(resolvePricingRule('gemini-4-carbon-low', DEFAULT_MODEL_PRICING).output, 10.00);
+        assertEqual(resolvePricingRule('gemini-4-hydrogen-tiered-high', DEFAULT_MODEL_PRICING).input, 1.50);
+        assertEqual(resolvePricingRule('gemini-4-hydrogen-tiered-high', DEFAULT_MODEL_PRICING).output, 7.50);
+        assertEqual(resolvePricingRule('gemini-4-hydrogen-tiered-high', DEFAULT_MODEL_PRICING).cached, 0.075);
+
+        // Gemini 3.x / Orchestrator / Image
+        assertEqual(resolvePricingRule('gemini-3.8-flash-high', DEFAULT_MODEL_PRICING).input, 0.75);
+        assertEqual(resolvePricingRule('gemini-3.6-flash-medium', DEFAULT_MODEL_PRICING).input, 0.75);
+        assertEqual(resolvePricingRule('gemini-3.5-flash-low', DEFAULT_MODEL_PRICING).input, 1.50);
+        assertEqual(resolvePricingRule('gemini-3.5-flash-low', DEFAULT_MODEL_PRICING).output, 9.00);
+        assertEqual(resolvePricingRule('gemini-3.5-flash-lite', DEFAULT_MODEL_PRICING).input, 0.30);
+        assertEqual(resolvePricingRule('gemini-3.5-flash-lite', DEFAULT_MODEL_PRICING).output, 2.50);
+        assertEqual(resolvePricingRule('gemini-3.1-flash-lite', DEFAULT_MODEL_PRICING).input, 0.25);
+        assertEqual(resolvePricingRule('gemini-3.1-flash-image', DEFAULT_MODEL_PRICING).output, 60.00);
+        assertEqual(resolvePricingRule('gemini-pro-orchestrator-neon', DEFAULT_MODEL_PRICING).input, 2.00);
+        assertEqual(resolvePricingRule('gemini-pro-orchestrator-neon', DEFAULT_MODEL_PRICING).output, 12.00);
+
+        // Claude & GPT-OSS
+        assertEqual(resolvePricingRule('claude-opus-5-5', DEFAULT_MODEL_PRICING).input, 4.00);
+        assertEqual(resolvePricingRule('claude-opus-5-5-high', DEFAULT_MODEL_PRICING).input, 5.00);
+        assertEqual(resolvePricingRule('claude-opus-5-5-high', DEFAULT_MODEL_PRICING).cached, 5.00);
+        assertEqual(resolvePricingRule('claude-opus-4-6-thinking', DEFAULT_MODEL_PRICING).output, 25.00);
+        assertEqual(resolvePricingRule('claude-sonnet-5-5-medium', DEFAULT_MODEL_PRICING).input, 3.00);
+        assertEqual(resolvePricingRule('claude-sonnet-4-6', DEFAULT_MODEL_PRICING).cached, 3.00);
+        assertEqual(resolvePricingRule('gpt-oss-120b-medium', DEFAULT_MODEL_PRICING).input, 0.50);
+        assertEqual(resolvePricingRule('gpt-oss-120b-medium', DEFAULT_MODEL_PRICING).output, 2.00);
+        assertEqual(resolvePricingRule('gpt-oss-120b-medium', DEFAULT_MODEL_PRICING).cached, 0.05);
     });
 
     console.log(`\nModel Family Tests Summary: ${passed} passed, ${failed} failed.\n`);
